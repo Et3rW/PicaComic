@@ -79,33 +79,55 @@ class TranslationSettings extends ChangeNotifier {
         'prompt': _prompt,
       };
 
-  /// Takes on settings from a backup written by [toJson]. Its services
-  /// replace the ones with the same id and are added to the others; a
-  /// service saved without its key keeps the key it has here.
-  void importJson(Object? json) {
-    if (json is! Map) return;
-    if (json['target'] is String) {
-      _targetCode = TargetLanguage.of(json['target'] as String).code;
-    }
-    if (json['prompt'] is String) _prompt = json['prompt'] as String;
-    if (json['providers'] is List) {
-      for (var item in json['providers'] as List) {
-        var provider = TranslatorProvider.fromJson(item);
-        if (provider == null) continue;
-        var index = _providers.indexWhere((p) => p.id == provider!.id);
-        if (index < 0) {
-          _providers.add(provider);
-          continue;
-        }
-        if (provider.key.isEmpty) {
-          provider = provider.copyWith(key: _providers[index].key);
-        }
-        _providers[index] = provider;
+  /// Takes on settings from a backup written by [toJson]. When [importSettings]
+  /// is true, target, prompt, active provider, and provider configs are taken
+  /// on (with keys only when [importKeys] is also true; a service saved without
+  /// its key keeps the key it has here). When only [importKeys] is true, only
+  /// non-empty API keys of matching providers are updated.
+  void importJson(
+    Object? json, {
+    bool importSettings = true,
+    bool importKeys = true,
+  }) {
+    if (json is! Map || (!importSettings && !importKeys)) return;
+    if (importSettings) {
+      if (json['target'] is String) {
+        _targetCode = TargetLanguage.of(json['target'] as String).code;
       }
-    }
-    var active = json['active'];
-    if (active is String && _providers.any((p) => p.id == active)) {
-      _activeId = active;
+      if (json['prompt'] is String) _prompt = json['prompt'] as String;
+      if (json['providers'] is List) {
+        for (var item in json['providers'] as List) {
+          var provider = TranslatorProvider.fromJson(item);
+          if (provider == null) continue;
+          if (!importKeys) {
+            provider = provider.copyWith(key: '');
+          }
+          var index = _providers.indexWhere((p) => p.id == provider!.id);
+          if (index < 0) {
+            _providers.add(provider);
+            continue;
+          }
+          if (provider.key.isEmpty) {
+            provider = provider.copyWith(key: _providers[index].key);
+          }
+          _providers[index] = provider;
+        }
+      }
+      var active = json['active'];
+      if (active is String && _providers.any((p) => p.id == active)) {
+        _activeId = active;
+      }
+    } else if (importKeys) {
+      if (json['providers'] is List) {
+        for (var item in json['providers'] as List) {
+          var provider = TranslatorProvider.fromJson(item);
+          if (provider == null || provider.key.isEmpty) continue;
+          var index = _providers.indexWhere((p) => p.id == provider.id);
+          if (index >= 0) {
+            _providers[index] = _providers[index].copyWith(key: provider.key);
+          }
+        }
+      }
     }
     _save();
   }

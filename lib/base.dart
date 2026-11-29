@@ -232,7 +232,7 @@ class Appdata {
       Webdav.uploadData();
     }
     var s = await SharedPreferences.getInstance();
-    await updateSettings();
+    await updateSettings(false);
     await s.setStringList("blockingKeyword", blockingKeyword);
     await s.setStringList("firstUse", firstUse);
   }
@@ -264,20 +264,29 @@ class Appdata {
         "favoriteTags": favoriteTags.toList(),
       };
 
-  bool readDataFromJson(Map<String, dynamic> json) {
+  bool readDataFromJson(
+    Map<String, dynamic> json, {
+    bool includeSyncConfig = false,
+  }) {
     try {
       var newSettings = List<String>.from(json["settings"]);
       var downloadPath = settings[22];
       var authRequired = settings[13];
+      var syncConfig = settings[45];
       for (var i = 0; i < settings.length && i < newSettings.length; i++) {
         settings[i] = newSettings[i];
       }
       settings[22] = downloadPath;
       settings[13] = authRequired;
+      if (!includeSyncConfig) {
+        settings[45] = syncConfig;
+      }
       addNewBuiltInSources(settings);
-      var newFirstUse = List<String>.from(json["firstUse"]);
-      for (var i = 0; i < firstUse.length && i < newFirstUse.length; i++) {
-        firstUse[i] = newFirstUse[i];
+      if (json["firstUse"] is List) {
+        var newFirstUse = List<String>.from(json["firstUse"]);
+        for (var i = 0; i < firstUse.length && i < newFirstUse.length; i++) {
+          firstUse[i] = newFirstUse[i];
+        }
       }
       if (json["history"] != null) {
         history.readDataFromJson(json["history"]);
@@ -296,6 +305,21 @@ class Appdata {
       readData();
       return false;
     }
+  }
+
+  /// Imports only the WebDAV sync config (`settings[45]`) from an appdata JSON.
+  bool readSyncConfigFromJson(Map<String, dynamic> json) {
+    var newSettings = json["settings"];
+    if (newSettings is! List || newSettings.length <= 45) {
+      return false;
+    }
+    var value = newSettings[45];
+    if (value is! String) {
+      return false;
+    }
+    settings[45] = value;
+    updateSettings(false);
+    return true;
   }
 
   final appSettings = _Settings();

@@ -13,21 +13,27 @@ class TranslationBackup {
   static const pagesFile = 'page_translation.db';
 
   /// Writes the backup's files into [directory] and returns their paths.
-  /// Without [keys] the services' API keys are left out; without [pages],
+  /// Without [includeSettings] and [keys], no settings JSON is written;
+  /// without [keys], the services' API keys are left out; without [pages],
   /// the translated pages.
   static List<String> write(
     Directory directory, {
     required TranslationSettings settings,
     required TranslationStore store,
+    bool includeSettings = true,
     bool keys = true,
     bool pages = true,
   }) {
-    directory.createSync(recursive: true);
     var written = <String>[];
-    var settingsPath = '${directory.path}/$settingsFile';
-    File(settingsPath).writeAsStringSync(jsonEncode(settings.toJson(keys: keys)));
-    written.add(settingsPath);
+    if (includeSettings || keys) {
+      directory.createSync(recursive: true);
+      var settingsPath = '${directory.path}/$settingsFile';
+      File(settingsPath)
+          .writeAsStringSync(jsonEncode(settings.toJson(keys: keys)));
+      written.add(settingsPath);
+    }
     if (pages && store.count > 0) {
+      directory.createSync(recursive: true);
       var pagesPath = '${directory.path}/$pagesFile';
       var old = File(pagesPath);
       // VACUUM INTO refuses to write over a file.
@@ -38,21 +44,42 @@ class TranslationBackup {
     return written;
   }
 
+  /// Whether a decoded [settingsFile] JSON object holds any non-empty API key.
+  static bool hasKeys(Object? json) {
+    if (json is! Map || json['providers'] is! List) return false;
+    for (var item in json['providers'] as List) {
+      if (item is Map && item['key'] is String) {
+        if ((item['key'] as String).trim().isNotEmpty) return true;
+      }
+    }
+    return false;
+  }
+
   /// Takes on the backup files found in [directory], if any. Returns how
   /// many translated pages were added.
   static int read(
     Directory directory, {
     required TranslationSettings settings,
     required TranslationStore store,
+    bool importSettings = true,
+    bool importKeys = true,
+    bool importPages = true,
   }) {
-    var settingsJson = File('${directory.path}/$settingsFile');
-    if (settingsJson.existsSync()) {
-      try {
-        settings.importJson(jsonDecode(settingsJson.readAsStringSync()));
-      } on FormatException {
-        // A damaged file: the settings stay as they are.
+    if (importSettings || importKeys) {
+      var settingsJson = File('${directory.path}/$settingsFile');
+      if (settingsJson.existsSync()) {
+        try {
+          settings.importJson(
+            jsonDecode(settingsJson.readAsStringSync()),
+            importSettings: importSettings,
+            importKeys: importKeys,
+          );
+        } on FormatException {
+          // A damaged file: the settings stay as they are.
+        }
       }
     }
+    if (!importPages) return 0;
     var pages = File('${directory.path}/$pagesFile');
     if (!pages.existsSync()) return 0;
     return store.importFrom(pages.path);

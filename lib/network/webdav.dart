@@ -80,11 +80,13 @@ class Webdav {
           }
         }
       }
-      // No API keys on the server, and no translated pages: they only
-      // grow, and the sync uploads everything each time.
+      // No WebDAV config, API keys, translated pages, or downloads on the
+      // server: keep credentials local and avoid re-uploading large data.
       await client.writeFromFile(
-          await exportDataToFile(false, "${App.cachePath}/userdata.picadata",
-              translationKeys: false, translationPages: false),
+          await exportDataToFile(
+            "${App.cachePath}/userdata.picadata",
+            categories: UserDataCategory.webdavSyncCategories,
+          ),
           "${configs[3]}${appdata.settings[46]}.picadata");
     } catch (e, s) {
       LogManager.addLog(LogLevel.error, "Sync",
