@@ -5,6 +5,7 @@ import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/tools/translations.dart';
 import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/pages/favorites/network_search_page.dart';
 import 'package:pica_comic/pages/favorites/random_favorite.dart';
 
 class NetworkFavoritePage extends StatelessWidget {
@@ -376,8 +377,30 @@ class _FavoriteFolder extends ComicsPage<BaseComic> {
   String? get tag => "Favorites Folder $folderID";
 
   @override
-  Widget? get tailing => RandomFavoriteButton(() => drawFromNetworkFavorites(
-      sourceKeyOfFavorites(data), (page) => data.loadComic(page, folderID)));
+  Widget? get tailing => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Builder(
+            builder: (context) => Tooltip(
+              message: "搜索".tl,
+              child: IconButton(
+                icon: const Icon(Icons.search),
+                onPressed: () => App.to(
+                  context,
+                  () => NetworkFavoriteSearchPage(
+                    data: data,
+                    folderId: folderID,
+                    folderName: title,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          RandomFavoriteButton(() => drawFromNetworkFavorites(
+              sourceKeyOfFavorites(data),
+              (page) => data.loadComic(page, folderID))),
+        ],
+      );
 
   @override
   String get sourceKey => data.key;

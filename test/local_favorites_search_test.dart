@@ -378,7 +378,7 @@ void main() {
   });
 
   testWidgets(
-      'FavoritesPage top bar shows search button only when a local folder is open',
+      'FavoritesPage top bar shows search button for local and single-folder network favorites',
       (tester) async {
     var manager = LocalFavoritesManager();
     manager.createFolder('MyLocal');
@@ -411,7 +411,21 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('搜索'), findsOneWidget);
 
-    // Network folder open: no search button.
+    // Multi-folder network source open (folder list): no top bar search button.
+    controller.current = 'NetMultiFav';
+    controller.isNetwork = true;
+    controller.networkData = FavoriteData(
+      key: 'net_multi',
+      title: 'NetMultiFav',
+      multiFolder: true,
+      loadComic: (page, [folder]) async => const Res([]),
+      loadFolders: ([cid]) async => const Res({}),
+    );
+    controller.update();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('搜索'), findsNothing);
+
+    // Single-folder network source open: top bar search button appears.
     controller.current = 'NetFav';
     controller.isNetwork = true;
     controller.networkData = FavoriteData(
@@ -422,7 +436,7 @@ void main() {
     );
     controller.update();
     await tester.pumpAndSettle();
-    expect(find.byTooltip('搜索'), findsNothing);
+    expect(find.byTooltip('搜索'), findsOneWidget);
 
     // Back to local folder: tapping search opens LocalSearchPage without
     // toggling selectingFolder on the top bar.

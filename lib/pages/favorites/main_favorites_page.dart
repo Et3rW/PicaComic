@@ -18,6 +18,7 @@ import "local_favorites.dart";
 import "local_favorites_marks.dart";
 import "local_search_page.dart";
 import "network_favorite_page.dart";
+import "network_search_page.dart";
 import "random_favorite.dart";
 
 class FavoritesPageController extends StateController {
@@ -355,6 +356,28 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
                     var folder = controller.current!;
                     App.to(context, () => LocalSearchPage(folder: folder))
                         .then((_) => controller.update());
+                  },
+                ),
+              ),
+            if (!controller.selectingFolder &&
+                controller.isNetwork == true &&
+                controller.networkData != null &&
+                !controller.networkData!.multiFolder)
+              Tooltip(
+                message: "搜索".tl,
+                child: IconButton(
+                  icon: const Icon(Icons.search),
+                  onPressed: () {
+                    var data = controller.networkData!;
+                    var folderName = (controller.current ?? data.title).tl;
+                    App.to(
+                      context,
+                      () => NetworkFavoriteSearchPage(
+                        data: data,
+                        folderId: null,
+                        folderName: folderName,
+                      ),
+                    );
                   },
                 ),
               ),
