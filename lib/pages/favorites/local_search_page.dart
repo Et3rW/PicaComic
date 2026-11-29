@@ -8,6 +8,7 @@ import 'package:pica_comic/components/components.dart';
 import '../../foundation/app.dart';
 import '../../foundation/local_favorites.dart';
 import 'local_favorites.dart';
+import 'local_favorites_marks.dart';
 import 'main_favorites_page.dart';
 
 class LocalSearchPage extends StatefulWidget {
@@ -25,6 +26,8 @@ class _LocalSearchPageState extends StateWithController<LocalSearchPage> {
 
   String keyword = "";
 
+  MarkFilter filter = const MarkFilter();
+
   late bool searchInCurrentFolder;
 
   final controller = TextEditingController();
@@ -39,21 +42,40 @@ class _LocalSearchPageState extends StateWithController<LocalSearchPage> {
 
   bool get _hasKeyword => keyword.trim().isNotEmpty;
 
+  bool get _hasQuery => _hasKeyword || filter.isActive;
+
+  void _sanitizeFilter() {
+    final validLabelIds =
+        LocalFavoritesManager().getMarkLabels().map((e) => e.id).toSet();
+    filter = filter.sanitize(validLabelIds);
+  }
+
   void search() {
-    if (!_hasKeyword) {
+    _sanitizeFilter();
+    if (!_hasQuery) {
       comics = [];
     } else {
       comics = LocalFavoritesManager().search(
         keyword,
         folder: _activeFolder,
+        state: filter.state,
+        labelIds: filter.labelIds,
       );
     }
+  }
+
+  void _onMarksChanged() {
+    if (!mounted) return;
+    setState(() {
+      search();
+    });
   }
 
   @override
   void initState() {
     searchInCurrentFolder = widget.folder != null;
     super.initState();
+    LocalFavoritesManager().marksVersion.addListener(_onMarksChanged);
     // Re-run search when external actions (e.g. editing tags) trigger update().
     StateController.findOrNull(tag: tag)
         ?.stateUpdaters
@@ -67,6 +89,7 @@ class _LocalSearchPageState extends StateWithController<LocalSearchPage> {
 
   @override
   void dispose() {
+    LocalFavoritesManager().marksVersion.removeListener(_onMarksChanged);
     _focusTimer?.cancel();
     controller.dispose();
     _focusNode.dispose();
@@ -163,7 +186,7 @@ class _LocalSearchPageState extends StateWithController<LocalSearchPage> {
               ],
             ),
           ),
-          if (widget.folder != null || _hasKeyword)
+          if (widget.folder != null || _hasQuery)
             SizedBox(
               width: double.infinity,
               child: Padding(
@@ -205,7 +228,7 @@ class _LocalSearchPageState extends StateWithController<LocalSearchPage> {
                           ),
                         ],
                       ),
-                    if (_hasKeyword)
+                    if (_hasQuery)
                       Text(
                         "@num 个结果".tlParams({"num": comics.length.toString()}),
                         style: TextStyle(
@@ -217,8 +240,18 @@ class _LocalSearchPageState extends StateWithController<LocalSearchPage> {
                 ),
               ),
             ),
+          MarkFilterBar(
+            filter: filter,
+            showCount: false,
+            onChanged: (next) {
+              setState(() {
+                filter = next;
+                search();
+              });
+            },
+          ),
           Expanded(
-            child: _hasKeyword && comics.isEmpty
+            child: _hasQuery && comics.isEmpty
                 ? Center(
                     child: Text(
                       "没有找到".tl,

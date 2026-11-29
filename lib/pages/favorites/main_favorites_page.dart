@@ -15,6 +15,7 @@ import "package:pica_comic/tools/translations.dart";
 import "../../network/net_fav_to_local.dart";
 import "../../tools/io_tools.dart";
 import "local_favorites.dart";
+import "local_favorites_marks.dart";
 import "local_search_page.dart";
 import "network_favorite_page.dart";
 import "random_favorite.dart";
@@ -32,7 +33,36 @@ class FavoritesPageController extends StateController {
 
   var openComicMenuFuncs = <FavoriteItem, Function>{};
 
+  final folderFilters = <String, MarkFilter>{};
+
   bool get isSelectingComics => selectedComics.isNotEmpty;
+
+  MarkFilter getFilter(String folder) {
+    final existing = folderFilters[folder];
+    if (existing == null) return const MarkFilter();
+    final validLabelIds =
+        LocalFavoritesManager().getMarkLabels().map((e) => e.id).toSet();
+    final sanitized = existing.sanitize(validLabelIds);
+    if (sanitized != existing) {
+      folderFilters[folder] = sanitized;
+    }
+    return sanitized;
+  }
+
+  void setFilter(String folder, MarkFilter filter) {
+    folderFilters[folder] = filter;
+    if (isSelectingComics && current == folder && isNetwork == false) {
+      final visible = LocalFavoritesManager()
+          .filterComicsByMarks(
+            LocalFavoritesManager().getAllComics(folder),
+            state: filter.state,
+            labelIds: filter.labelIds,
+          )
+          .toSet();
+      selectedComics.removeWhere((c) => !visible.contains(c));
+    }
+    update();
+  }
 
   FavoritesPageController() {
     var data = appdata.implicitData[0].split(";");
@@ -145,6 +175,16 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
             },
           ),
           PopupMenuItem(
+            child: Text("标记".tl),
+            onTap: () {
+              final comics = List<FavoriteItem>.from(controller.selectedComics);
+              Future.delayed(
+                const Duration(milliseconds: 200),
+                () => showBatchComicMarksDialog(comics),
+              );
+            },
+          ),
+          PopupMenuItem(
             child: Text("下载".tl),
             onTap: () {
               Future.delayed(
@@ -218,9 +258,14 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
               child: IconButton(
                 icon: const Icon(Icons.select_all),
                 onPressed: () {
+                  final folder = controller.current!;
+                  final filter = controller.getFilter(folder);
                   controller.selectedComics = LocalFavoritesManager()
-                      .getAllComics(controller.current!)
-                      .toList();
+                      .filterComicsByMarks(
+                        LocalFavoritesManager().getAllComics(folder),
+                        state: filter.state,
+                        labelIds: filter.labelIds,
+                      );
                   controller.update();
                 },
               ),
@@ -496,6 +541,9 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
               () => App.to(context, () => const LocalSearchPage())),
           buildItem("排序".tl, Icons.reorder, () {
             context.to(() => const _FoldersReorderPage());
+          }),
+          buildItem("标记".tl, Icons.label_outline, () {
+            context.to(() => const MarkLabelsManagePage());
           })
         ],
       ).paddingHorizontal(12),
@@ -732,6 +780,50 @@ class _ComicsPageViewState extends StateWithController<ComicsPageView> {
 
   late List<FavoriteItem> comics;
 
+  MarkFilter _localFilter = const MarkFilter();
+
+  MarkFilter get _filter {
+    final c = StateController.findOrNull<FavoritesPageController>();
+    if (c != null) {
+      return c.getFilter(folder);
+    }
+    final validLabelIds =
+        LocalFavoritesManager().getMarkLabels().map((e) => e.id).toSet();
+    _localFilter = _localFilter.sanitize(validLabelIds);
+    return _localFilter;
+  }
+
+  void _onFilterChanged(MarkFilter next) {
+    final c = StateController.findOrNull<FavoritesPageController>();
+    if (c != null) {
+      c.setFilter(folder, next);
+    } else {
+      _localFilter = next;
+    }
+    setState(() {});
+  }
+
+  void _onMarksChanged() {
+    if (!mounted) return;
+    final c = StateController.findOrNull<FavoritesPageController>();
+    if (c != null && c.isSelectingComics && c.current == folder) {
+      final filter = c.getFilter(folder);
+      final visible = LocalFavoritesManager()
+          .filterComicsByMarks(
+            comics,
+            state: filter.state,
+            labelIds: filter.labelIds,
+          )
+          .toSet();
+      final before = c.selectedComics.length;
+      c.selectedComics.removeWhere((item) => !visible.contains(item));
+      if (c.selectedComics.length != before) {
+        c.update();
+      }
+    }
+    setState(() {});
+  }
+
   @override
   void initState() {
     scrollController = ScrollController();
@@ -751,11 +843,13 @@ class _ComicsPageViewState extends StateWithController<ComicsPageView> {
       location = current;
     });
     comics = LocalFavoritesManager().getAllComics(folder);
+    LocalFavoritesManager().marksVersion.addListener(_onMarksChanged);
     super.initState();
   }
 
   @override
   void dispose() {
+    LocalFavoritesManager().marksVersion.removeListener(_onMarksChanged);
     scrollController.dispose();
     super.dispose();
   }
@@ -780,81 +874,130 @@ class _ComicsPageViewState extends StateWithController<ComicsPageView> {
       return buildEmptyView();
     }
 
+    final filter = _filter;
+    final filteredComics = LocalFavoritesManager().filterComicsByMarks(
+      comics,
+      state: filter.state,
+      labelIds: filter.labelIds,
+    );
+
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      body: MediaQuery.removePadding(
-        key: Key(folder),
-        removeTop: true,
-        context: context,
-        child: RefreshIndicator(
-          notificationPredicate: (notify) {
-            return folderSync() != null;
-          },
-          onRefresh: () => onRefresh(context),
-          child: Scrollbar(
-            controller: scrollController,
-            interactive: true,
-            thickness: App.isMobile ? 12 : null,
-            radius: const Radius.circular(8),
-            child: ScrollConfiguration(
-              behavior: const ScrollBehavior().copyWith(scrollbars: false),
-              child: SmoothScrollProvider(
-                controller: scrollController,
-                builder: (context, controller, physic) {
-                  return GridView.builder(
-                    key: Key(folder),
-                    primary: false,
-                    controller: controller,
-                    gridDelegate: SliverGridDelegateWithComics(),
-                    itemCount: comics.length,
-                    padding: EdgeInsets.zero,
-                    physics: physic,
-                    itemBuilder: (BuildContext context, int index) {
-                      var comic = comics[index];
-                      var tile = LocalFavoriteTile(
-                        key: ValueKey(comic.toString()),
-                        comic,
-                        folder,
-                        () {
-                          rebuild();
-                          if(widget.selectedComics.contains(comic)) {
-                            var c = StateController.find<FavoritesPageController>();
-                            c.selectedComics.remove(comic);
-                            c.update();
-                          }
-                        },
-                        true,
-                        onTap: () => widget.onClick(comic),
-                        onLongPressed: () => widget.onLongPressed(comic),
-                        showFolderInfo: true,
-                      );
-                      StateController.find<FavoritesPageController>()
-                          .openComicMenuFuncs[comic] = tile.showMenu;
-
-                      Color? color;
-
-                      if (widget.selectedComics.contains(comic)) {
-                        color = Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest;
-                      }
-                      return AnimatedContainer(
-                        decoration: BoxDecoration(
-                          color: color,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        margin: const EdgeInsets.symmetric(
-                            vertical: 2, horizontal: 4),
-                        duration: const Duration(milliseconds: 160),
-                        child: tile,
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
+      body: Column(
+        children: [
+          MarkFilterBar(
+            filter: filter,
+            matchedCount: filteredComics.length,
+            onChanged: _onFilterChanged,
           ),
-        ),
+          Expanded(
+            child: filteredComics.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          "没有找到".tl,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
+                        ),
+                        if (filter.isActive) ...[
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: () =>
+                                _onFilterChanged(const MarkFilter()),
+                            child: Text("重置".tl),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : MediaQuery.removePadding(
+                    key: Key(folder),
+                    removeTop: true,
+                    context: context,
+                    child: RefreshIndicator(
+                      notificationPredicate: (notify) {
+                        return folderSync() != null;
+                      },
+                      onRefresh: () => onRefresh(context),
+                      child: Scrollbar(
+                        controller: scrollController,
+                        interactive: true,
+                        thickness: App.isMobile ? 12 : null,
+                        radius: const Radius.circular(8),
+                        child: ScrollConfiguration(
+                          behavior: const ScrollBehavior()
+                              .copyWith(scrollbars: false),
+                          child: SmoothScrollProvider(
+                            controller: scrollController,
+                            builder: (context, controller, physic) {
+                              return GridView.builder(
+                                key: Key(folder),
+                                primary: false,
+                                controller: controller,
+                                gridDelegate: SliverGridDelegateWithComics(),
+                                itemCount: filteredComics.length,
+                                padding: EdgeInsets.zero,
+                                physics: physic,
+                                itemBuilder: (BuildContext context, int index) {
+                                  var comic = filteredComics[index];
+                                  var tile = LocalFavoriteTile(
+                                    key: ValueKey(comic.toString()),
+                                    comic,
+                                    folder,
+                                    () {
+                                      rebuild();
+                                      if (widget.selectedComics
+                                          .contains(comic)) {
+                                        var c = StateController.findOrNull<
+                                            FavoritesPageController>();
+                                        if (c != null) {
+                                          c.selectedComics.remove(comic);
+                                          c.update();
+                                        }
+                                      }
+                                    },
+                                    true,
+                                    onTap: () => widget.onClick(comic),
+                                    onLongPressed: () =>
+                                        widget.onLongPressed(comic),
+                                    showFolderInfo: true,
+                                  );
+                                  StateController.findOrNull<
+                                          FavoritesPageController>()
+                                      ?.openComicMenuFuncs[comic] =
+                                      tile.showMenu;
+
+                                  Color? color;
+
+                                  if (widget.selectedComics.contains(comic)) {
+                                    color = Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest;
+                                  }
+                                  return AnimatedContainer(
+                                    decoration: BoxDecoration(
+                                      color: color,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    margin: const EdgeInsets.symmetric(
+                                        vertical: 2, horizontal: 4),
+                                    duration:
+                                        const Duration(milliseconds: 160),
+                                    child: tile,
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ],
       ),
       floatingActionButton: AnimatedSwitcher(
         duration: const Duration(milliseconds: 150),

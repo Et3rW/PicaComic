@@ -16,6 +16,8 @@ abstract class ComicTile extends StatelessWidget {
 
   Widget? buildSubDescription(BuildContext context) => null;
 
+  Widget? buildBriefSubDescription(BuildContext context) => null;
+
   String get title;
 
   String get subTitle;
@@ -385,16 +387,30 @@ abstract class ComicTile extends StatelessWidget {
                           bottomRight: Radius.circular(8))),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                    child: Text(
-                      title.replaceAll("\n", ""),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 14.0,
-                        color: Colors.white,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: () {
+                      final briefSub = buildBriefSubDescription(context);
+                      final titleWidget = Text(
+                        title.replaceAll("\n", ""),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w500,
+                          fontSize: 14.0,
+                          color: Colors.white,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                      if (briefSub == null) {
+                        return titleWidget;
+                      }
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          briefSub,
+                          titleWidget,
+                        ],
+                      );
+                    }(),
                   ),
                 )),
             Positioned.fill(
