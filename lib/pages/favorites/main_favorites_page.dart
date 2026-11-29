@@ -299,6 +299,20 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
               style: const TextStyle(fontSize: 16),
             ).paddingBottom(3),
             const Spacer(),
+            if (!controller.selectingFolder &&
+                controller.isNetwork == false &&
+                controller.current != null)
+              Tooltip(
+                message: "搜索".tl,
+                child: IconButton(
+                  icon: const Icon(Icons.search),
+                  onPressed: () {
+                    var folder = controller.current!;
+                    App.to(context, () => LocalSearchPage(folder: folder))
+                        .then((_) => controller.update());
+                  },
+                ),
+              ),
             if (_randomDraw() case var draw?) RandomFavoriteButton(draw),
             if (controller.selectingFolder)
               const Icon(Icons.keyboard_arrow_up)

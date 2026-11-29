@@ -1,5 +1,10 @@
 {
   "zh_TW": {
+    "在 @folder 中搜索": "在 @folder 中搜尋",
+    "当前收藏夹": "目前收藏夾",
+    "全部收藏夹": "全部收藏夾",
+    "@num 个结果": "@num 個結果",
+    "没有找到": "沒有找到",
     "换一个": "換一個",
     "这个收藏夹里没有可以打开的内容": "這個收藏夾裡沒有可以開啟的內容",
     "收藏是空的": "收藏是空的",
@@ -700,6 +705,11 @@
     "请勿反馈相关问题": "請勿回饋相關問題"
   },
   "en_US": {
+    "在 @folder 中搜索": "Search in @folder",
+    "当前收藏夹": "Current folder",
+    "全部收藏夹": "All folders",
+    "@num 个结果": "@num results",
+    "没有找到": "No results",
     "换一个": "Another one",
     "这个收藏夹里没有可以打开的内容": "Nothing in this folder can be opened",
     "收藏是空的": "The favorites are empty",

@@ -910,39 +910,43 @@ class LocalFavoritesManager {
     }
   }
 
-  List<FavoriteItemWithFolderInfo> search(String keyword) {
-    var keywordList = keyword.split(" ");
-    keyword = keywordList.first;
+  List<FavoriteItemWithFolderInfo> search(String keyword, {String? folder}) {
+    var words = keyword
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w.toLowerCase())
+        .toList();
+    if (words.isEmpty) {
+      return [];
+    }
+
+    bool matchesAll(FavoriteItem comic) {
+      var name = comic.name.toLowerCase();
+      var author = comic.author.toLowerCase();
+      var tags = comic.tags.map((t) => t.toLowerCase()).toList();
+      return words.every((w) =>
+          name.contains(w) ||
+          author.contains(w) ||
+          tags.any((t) => t.contains(w)));
+    }
+
+    var tables = folder != null
+        ? (folderNames.contains(folder) ? [folder] : const <String>[])
+        : folderNames;
     var comics = <FavoriteItemWithFolderInfo>[];
-    for (var table in folderNames) {
-      keyword = "%$keyword%";
-      var res = _db.select("""
-        SELECT * FROM "$table" 
-        WHERE name LIKE ? OR author LIKE ? OR tags LIKE ?;
-      """, [keyword, keyword, keyword]);
-      for (var comic in res) {
-        comics.add(
-            FavoriteItemWithFolderInfo(FavoriteItem.fromRow(comic), table));
+    for (var table in tables) {
+      // Matched in Dart, not with SQL LIKE, which only ignores the case of
+      // ASCII letters.
+      for (var comic in getAllComics(table)) {
+        if (!matchesAll(comic)) {
+          continue;
+        }
+        comics.add(FavoriteItemWithFolderInfo(comic, table));
+        if (folder == null && comics.length >= 200) {
+          return comics;
+        }
       }
-      if (comics.length > 200) {
-        break;
-      }
-    }
-
-    bool test(FavoriteItemWithFolderInfo comic, String keyword) {
-      if (comic.comic.name.contains(keyword)) {
-        return true;
-      } else if (comic.comic.author.contains(keyword)) {
-        return true;
-      } else if (comic.comic.tags.any((element) => element.contains(keyword))) {
-        return true;
-      }
-      return false;
-    }
-
-    for (var i = 1; i < keywordList.length; i++) {
-      comics =
-          comics.where((element) => test(element, keywordList[i])).toList();
     }
 
     return comics;
