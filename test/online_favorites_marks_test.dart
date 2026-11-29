@@ -136,9 +136,9 @@ void main() {
     }
   });
 
-  group('ComicMarksScope on source tiles', () {
+  group('Marks on source tiles', () {
     testWidgets(
-      'source tile shows reading state and label chips under ComicMarksScope and not without it',
+      'source tile shows reading state and label chips',
       (tester) async {
         final manager = LocalFavoritesManager();
         final comic = _nhentaiComic(id: '42001', title: 'Scoped Comic');
@@ -154,18 +154,15 @@ void main() {
         Widget buildTile(BuildContext context) =>
             nhentai.comicTileBuilderOverride!(context, comic, null);
 
-        // Under ComicMarksScope: shows both state and label chips.
         await tester.pumpWidget(
           MaterialApp(
             navigatorKey: App.navigatorKey,
             home: Scaffold(
-              body: ComicMarksScope(
-                child: SizedBox(
+              body: SizedBox(
                   width: 360,
                   height: 164,
                   child: Builder(builder: buildTile),
                 ),
-              ),
             ),
           ),
         );
@@ -175,30 +172,12 @@ void main() {
         expect(find.text('精品'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // Without ComicMarksScope: no mark chips shown.
-        await tester.pumpWidget(
-          MaterialApp(
-            navigatorKey: App.navigatorKey,
-            home: Scaffold(
-              body: SizedBox(
-                width: 360,
-                height: 164,
-                child: Builder(builder: buildTile),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(find.text('在看'), findsNothing);
-        expect(find.text('精品'), findsNothing);
-        expect(tester.takeException(), isNull);
         await tester.pump(const Duration(milliseconds: 350));
       },
     );
 
     testWidgets(
-      'e-hentai tile under ComicMarksScope renders stars and marks without overflow in detailed and brief layouts at 360 px',
+      'e-hentai tile renders stars and marks without overflow in detailed and brief layouts at 360 px',
       (tester) async {
         final manager = LocalFavoritesManager();
         final gallery = _ehGallery();
@@ -221,13 +200,11 @@ void main() {
           MaterialApp(
             navigatorKey: App.navigatorKey,
             home: Scaffold(
-              body: ComicMarksScope(
-                child: SizedBox(
+              body: SizedBox(
                   width: 360,
                   height: 164,
                   child: Builder(builder: buildEhTile),
                 ),
-              ),
             ),
           ),
         );
@@ -255,8 +232,7 @@ void main() {
           MaterialApp(
             navigatorKey: App.navigatorKey,
             home: Scaffold(
-              body: ComicMarksScope(
-                child: SizedBox(
+              body: SizedBox(
                   width: 360,
                   height: 400,
                   child: GridView.builder(
@@ -265,7 +241,6 @@ void main() {
                     itemBuilder: (context, index) => buildEhTile(context),
                   ),
                 ),
-              ),
             ),
           ),
         );
@@ -278,24 +253,22 @@ void main() {
     );
 
     testWidgets(
-      'long-press and desktop menus include 标记 entry under ComicMarksScope and omit it outside',
+      'long-press and desktop menus include 标记 entry; tiles without a FavoriteItem omit it',
       (tester) async {
         final comic = _nhentaiComic(id: '55001', title: 'Menu Comic');
         Widget buildTile(BuildContext context) =>
             nhentai.comicTileBuilderOverride!(context, comic, null);
 
-        // Under scope: long-press menu has 标记 and opens ComicMarksDialog.
+        // long-press menu has 标记 and opens ComicMarksDialog.
         await tester.pumpWidget(
           MaterialApp(
             navigatorKey: App.navigatorKey,
             home: Scaffold(
-              body: ComicMarksScope(
-                child: SizedBox(
+              body: SizedBox(
                   width: 360,
                   height: 164,
                   child: Builder(builder: buildTile),
                 ),
-              ),
             ),
           ),
         );
@@ -315,7 +288,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('看完'), findsOneWidget);
 
-        // Desktop right-click menu under scope also has 标记.
+        // Desktop right-click menu also has 标记.
         final center = tester.getCenter(find.text('Menu Comic'));
         final gesture = await tester.startGesture(
           center,
@@ -333,7 +306,7 @@ void main() {
         await tester.tap(find.text('关闭'));
         await tester.pumpAndSettle();
 
-        // Without scope: neither long-press menu nor desktop menu has 标记.
+        // A tile without a FavoriteItem (NormalComicTile) has no 标记 entry.
         await tester.pumpWidget(
           MaterialApp(
             navigatorKey: App.navigatorKey,
@@ -341,27 +314,27 @@ void main() {
               body: SizedBox(
                 width: 360,
                 height: 164,
-                child: Builder(builder: buildTile),
+                child: NormalComicTile(
+                  description_: 'desc',
+                  coverPath: 'https://example.com/plain.png',
+                  name: 'Plain Comic',
+                  subTitle_: 'sub',
+                  onTap: () {},
+                  sourceKey: 'nhentai',
+                ),
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        await tester.longPress(find.text('Menu Comic'));
-        await tester.pumpAndSettle();
-        expect(find.text('查看详情'), findsOneWidget);
-        expect(find.text('标记'), findsNothing);
-        Navigator.of(App.globalContext!).pop();
-        await tester.pumpAndSettle();
-
-        final centerOutside = tester.getCenter(find.text('Menu Comic'));
-        final gestureOutside = await tester.startGesture(
-          centerOutside,
+        final centerPlain = tester.getCenter(find.text('Plain Comic'));
+        final gesturePlain = await tester.startGesture(
+          centerPlain,
           kind: PointerDeviceKind.mouse,
           buttons: kSecondaryMouseButton,
         );
-        await gestureOutside.up();
+        await gesturePlain.up();
         await tester.pumpAndSettle();
         expect(find.text('查看'), findsOneWidget);
         expect(find.text('标记'), findsNothing);
@@ -384,8 +357,7 @@ void main() {
           MaterialApp(
             navigatorKey: App.navigatorKey,
             home: Scaffold(
-              body: ComicMarksScope(
-                child: Column(
+              body: Column(
                   children: [
                     SizedBox(
                       width: 360,
@@ -411,7 +383,6 @@ void main() {
                     ),
                   ],
                 ),
-              ),
             ),
           ),
         );
@@ -453,7 +424,7 @@ void main() {
     );
 
     testWidgets(
-      'LocalFavoriteTile does not duplicate ComicMarksStrip even inside ComicMarksScope',
+      'LocalFavoriteTile does not duplicate ComicMarksStrip',
       (tester) async {
         final manager = LocalFavoritesManager();
         manager.createFolder('LocalFav');
@@ -473,13 +444,11 @@ void main() {
           MaterialApp(
             navigatorKey: App.navigatorKey,
             home: Scaffold(
-              body: ComicMarksScope(
-                child: SizedBox(
+              body: SizedBox(
                   width: 360,
                   height: 164,
                   child: LocalFavoriteTile(item, 'LocalFav', () {}, true),
                 ),
-              ),
             ),
           ),
         );
@@ -492,7 +461,7 @@ void main() {
     );
   });
 
-  group('Online favorites pages wire ComicMarksScope', () {
+  group('Online favorites pages show marks', () {
     testWidgets(
       'NetworkFavoritePage single-list and multi-folder folder view show marks',
       (tester) async {

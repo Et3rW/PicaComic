@@ -27,11 +27,6 @@ class _NormalFavoritePage extends ComicsPage<BaseComic> {
   final FavoriteData data;
 
   @override
-  Widget build(BuildContext context) {
-    return ComicMarksScope(child: super.build(context));
-  }
-
-  @override
   Future<Res<List<BaseComic>>> getComics(int i) {
     return data.loadComic(i);
   }
@@ -369,11 +364,6 @@ class _FavoriteFolder extends ComicsPage<BaseComic> {
   final FavoriteData data;
 
   final String folderID;
-
-  @override
-  Widget build(BuildContext context) {
-    return ComicMarksScope(child: super.build(context));
-  }
 
   @override
   final String title;

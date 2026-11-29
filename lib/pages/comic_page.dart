@@ -21,6 +21,7 @@ import 'package:pica_comic/network/base_comic.dart';
 import 'package:pica_comic/network/download.dart';
 import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/pages/favorites/local_favorites.dart';
+import 'package:pica_comic/pages/favorites/local_favorites_marks.dart';
 import 'package:pica_comic/pages/reader/comic_reading_page.dart';
 import 'package:pica_comic/pages/search_result_page.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
@@ -1252,6 +1253,19 @@ abstract class BaseComicPage<T extends Object> extends StatelessWidget {
                   showToast(message: "已收藏".tl);
                 }
               }),
+              ValueListenableBuilder<int>(
+                valueListenable: LocalFavoritesManager().marksVersion,
+                builder: (context, _, __) {
+                  final item = toLocalFavoriteItem();
+                  final marked =
+                      !LocalFavoritesManager().getMarks(item).isEmpty;
+                  return buildItem(
+                    "标记".tl,
+                    marked ? Icons.label : Icons.label_outline,
+                    () => showComicMarksDialog(item),
+                  );
+                },
+              ),
               if (width >= 500) buildItem("下载".tl, Icons.download, download),
               if (onLike != null)
                 buildItem(likeCount ?? "喜欢".tl,

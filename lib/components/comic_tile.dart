@@ -1,29 +1,5 @@
 part of 'components.dart';
 
-/// Opt-in scope enabling local comic marks (strip + menu entry) on descendant
-/// [ComicTile] widgets that provide a [FavoriteItem].
-class ComicMarksScope extends InheritedWidget {
-  const ComicMarksScope({
-    super.key,
-    this.enabled = true,
-    required super.child,
-  });
-
-  final bool enabled;
-
-  static bool of(BuildContext context) {
-    return context
-            .dependOnInheritedWidgetOfExactType<ComicMarksScope>()
-            ?.enabled ??
-        false;
-  }
-
-  @override
-  bool updateShouldNotify(ComicMarksScope oldWidget) {
-    return enabled != oldWidget.enabled;
-  }
-}
-
 class ComicTileMenuOption {
   final String title;
   final IconData icon;
@@ -70,7 +46,8 @@ abstract class ComicTile extends StatelessWidget {
   bool get showFavorite => true;
 
   /// Tiles that already render and edit marks themselves (e.g.
-  /// `LocalFavoriteTile`) override this to opt out of [ComicMarksScope].
+  /// `LocalFavoriteTile`) override this to skip the shared marks strip and
+  /// menu entry.
   bool get handlesMarks => false;
 
   void showBlockPane() {
@@ -282,8 +259,7 @@ abstract class ComicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final markItem =
-        !handlesMarks && ComicMarksScope.of(context) ? favoriteItem : null;
+    final markItem = handlesMarks ? null : favoriteItem;
     var type = appdata.settings[44].split(',').first;
     Widget child;
     bool detailedMode;
