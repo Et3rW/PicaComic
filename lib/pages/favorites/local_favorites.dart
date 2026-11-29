@@ -367,6 +367,9 @@ class LocalFavoriteTile extends ComicTile {
   bool get showFavorite => false;
 
   @override
+  bool get handlesMarks => true;
+
+  @override
   Widget get image => () {
         if (DownloadManager().isExists(comic.toDownloadId())) {
           return Image.file(

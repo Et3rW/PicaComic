@@ -19,10 +19,12 @@ class ComicMarksStrip extends StatelessWidget {
     super.key,
     required this.comic,
     this.brief = false,
+    this.padding,
   });
 
   final FavoriteItem comic;
   final bool brief;
+  final EdgeInsetsGeometry? padding;
 
   static const _chipSpacing = 4.0;
   static const _chipHorizontalPadding = 5.0;
@@ -92,7 +94,7 @@ class ComicMarksStrip extends StatelessWidget {
           return const SizedBox.shrink();
         }
         return Padding(
-          padding: EdgeInsets.only(bottom: brief ? 3 : 2),
+          padding: padding ?? EdgeInsets.only(bottom: brief ? 3 : 2),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final maxWidth = constraints.maxWidth;

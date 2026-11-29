@@ -26,7 +26,7 @@ enum UserDataCategory {
     containsCredentials: true,
   ),
   localFavorites(
-    labelKey: '本地收藏和标记',
+    labelKey: '本地收藏和全部标记',
     importMode: UserDataImportMode.merge,
     defaultExport: true,
     defaultImport: true,

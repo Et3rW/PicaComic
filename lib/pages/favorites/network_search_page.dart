@@ -220,9 +220,11 @@ class _NetworkFavoriteSearchPageState extends State<NetworkFavoriteSearchPage> {
           if (!_isSiteSearch && (!_searcher!.isIdle || _hasKeyword))
             _buildStatusLine(context, localMatches.length),
           Expanded(
-            child: _isSiteSearch
-                ? _buildSiteBody(context, outlineColor)
-                : _buildBody(context, localMatches, outlineColor),
+            child: ComicMarksScope(
+              child: _isSiteSearch
+                  ? _buildSiteBody(context, outlineColor)
+                  : _buildBody(context, localMatches, outlineColor),
+            ),
           ),
         ],
       ),
