@@ -34,21 +34,25 @@ final ehentai = ComicSource.named(
     loadComic: (i, [folderId]) {
       if (i == 1) {
         _EhentaiGalleriesLoader.instances['favorite'] =
-            _EhentaiGalleriesLoader(firstPageLoader: () async {
-          Res<Galleries> res;
-          if (folderId == '-1') {
-            res = await EhNetwork().getGalleries(
-                "${EhNetwork().ehBaseUrl}/favorites.php",
-                favoritePage: true);
-          } else {
-            res = await EhNetwork().getGalleries(
-                "${EhNetwork().ehBaseUrl}/favorites.php?favcat=$folderId",
-                favoritePage: true);
-          }
-          return res;
-        });
+            _EhentaiGalleriesLoader(
+                firstPageLoader: () => EhNetwork().getGalleries(
+                    ehFavoritesUrl(EhNetwork().ehBaseUrl, folderId),
+                    favoritePage: true));
       }
       return _EhentaiGalleriesLoader.instances['favorite']!(i);
+    },
+    // The site searches names, tags and favorite notes. A loader of its
+    // own, so a search does not replace the one of the open folder.
+    searchFavorites: (keyword, i, [folderId]) {
+      if (i == 1) {
+        _EhentaiGalleriesLoader.instances['favorite search'] =
+            _EhentaiGalleriesLoader(
+                firstPageLoader: () => EhNetwork().getGalleries(
+                    ehFavoritesUrl(EhNetwork().ehBaseUrl, folderId,
+                        keyword: keyword),
+                    favoritePage: true));
+      }
+      return _EhentaiGalleriesLoader.instances['favorite search']!(i);
     },
     loadFolders: ([cid]) async {
       var e = await EhNetwork().getGalleries(
@@ -605,6 +609,19 @@ class _SearchOptionsState extends State<_SearchOptions> {
       ),
     );
   }
+}
+
+/// The favorites page of [folderId] ('-1' or null: all folders), searched
+/// for [keyword] when it is not blank.
+String ehFavoritesUrl(String baseUrl, String? folderId, {String? keyword}) {
+  var query = <String, String>{
+    if (folderId != null && folderId != '-1') 'favcat': folderId,
+    if (keyword != null && keyword.trim().isNotEmpty)
+      'f_search': keyword.trim(),
+  };
+  var url = '$baseUrl/favorites.php';
+  if (query.isEmpty) return url;
+  return '$url?${Uri(queryParameters: query).query}';
 }
 
 class _EhentaiGalleriesLoader {

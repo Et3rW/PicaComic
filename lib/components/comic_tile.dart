@@ -16,6 +16,8 @@ abstract class ComicTile extends StatelessWidget {
 
   Widget? buildSubDescription(BuildContext context) => null;
 
+  Widget? buildBriefSubDescription(BuildContext context) => null;
+
   String get title;
 
   String get subTitle;
@@ -43,6 +45,11 @@ abstract class ComicTile extends StatelessWidget {
 
   bool get showFavorite => true;
 
+  /// Tiles that already render and edit marks themselves (e.g.
+  /// `LocalFavoriteTile`) override this to skip the shared marks strip and
+  /// menu entry.
+  bool get handlesMarks => false;
+
   void showBlockPane() {
     showDialog(
       context: App.globalContext!,
@@ -50,7 +57,9 @@ abstract class ComicTile extends StatelessWidget {
     );
   }
 
-  void onLongTap_() {
+  void onLongTap_() => _showLongTapMenu();
+
+  void _showLongTapMenu({FavoriteItem? markItem}) {
     bool favorite = false;
     showDialog(
       context: App.globalContext!,
@@ -61,75 +70,86 @@ abstract class ComicTile extends StatelessWidget {
             child = Dialog(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 400),
-                child: Column(
-                  key: const Key("1"),
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: SelectableText(
-                        title.replaceAll("\n", ""),
-                        style: const TextStyle(fontSize: 22),
+                child: SingleChildScrollView(
+                  child: Column(
+                    key: const Key("1"),
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: SelectableText(
+                          title.replaceAll("\n", ""),
+                          style: const TextStyle(fontSize: 22),
+                        ),
                       ),
-                    ),
-                    const Divider(),
-                    ListTile(
-                      leading: const Icon(Icons.article),
-                      title: Text("查看详情".tl),
-                      onTap: () {
-                        context.pop();
-                        onTap_();
-                      },
-                    ),
-                    if (favoriteItem != null)
+                      const Divider(),
                       ListTile(
-                        leading: const Icon(Icons.bookmark_rounded),
-                        title: Text("本地收藏".tl),
-                        onTap: () {
-                          setState(() {
-                            favorite = true;
-                          });
-                        },
-                      ),
-                    if (read != null)
-                      ListTile(
-                        leading: const Icon(Icons.chrome_reader_mode),
-                        title: Text("阅读".tl),
+                        leading: const Icon(Icons.article),
+                        title: Text("查看详情".tl),
                         onTap: () {
                           context.pop();
-                          read!();
+                          onTap_();
                         },
                       ),
-                    ListTile(
-                      leading: const Icon(Icons.search),
-                      title: Text("搜索".tl),
-                      onTap: () {
-                        context.pop();
-                        context.to(() => PreSearchPage(
-                              initialValue: title,
-                            ));
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.block),
-                      title: Text("屏蔽".tl),
-                      onTap: () {
-                        context.pop();
-                        showBlockPane();
-                      },
-                    ),
-                    if (addonMenuOptions != null)
-                      for (var option in addonMenuOptions!)
+                      if (favoriteItem != null)
                         ListTile(
-                          leading: Icon(option.icon),
-                          title: Text(option.title),
-                          onTap: () => option.onTap(comicID),
+                          leading: const Icon(Icons.bookmark_rounded),
+                          title: Text("本地收藏".tl),
+                          onTap: () {
+                            setState(() {
+                              favorite = true;
+                            });
+                          },
                         ),
-                    const SizedBox(
-                      height: 16,
-                    ),
-                  ],
+                      if (markItem != null)
+                        ListTile(
+                          leading: const Icon(Icons.label_outline),
+                          title: Text("标记".tl),
+                          onTap: () {
+                            context.pop();
+                            showComicMarksDialog(markItem);
+                          },
+                        ),
+                      if (read != null)
+                        ListTile(
+                          leading: const Icon(Icons.chrome_reader_mode),
+                          title: Text("阅读".tl),
+                          onTap: () {
+                            context.pop();
+                            read!();
+                          },
+                        ),
+                      ListTile(
+                        leading: const Icon(Icons.search),
+                        title: Text("搜索".tl),
+                        onTap: () {
+                          context.pop();
+                          context.to(() => PreSearchPage(
+                                initialValue: title,
+                              ));
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.block),
+                        title: Text("屏蔽".tl),
+                        onTap: () {
+                          context.pop();
+                          showBlockPane();
+                        },
+                      ),
+                      if (addonMenuOptions != null)
+                        for (var option in addonMenuOptions!)
+                          ListTile(
+                            leading: Icon(option.icon),
+                            title: Text(option.title),
+                            onTap: () => option.onTap(comicID),
+                          ),
+                      const SizedBox(
+                        height: 16,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -187,7 +207,9 @@ abstract class ComicTile extends StatelessWidget {
 
   void onTap_();
 
-  void onSecondaryTap_(TapDownDetails details) {
+  void onSecondaryTap_(TapDownDetails details) => _showSecondaryMenu(details);
+
+  void _showSecondaryMenu(TapDownDetails details, {FavoriteItem? markItem}) {
     showDesktopMenu(App.globalContext!,
         Offset(details.globalPosition.dx, details.globalPosition.dy), [
       DesktopMenuEntry(
@@ -217,6 +239,11 @@ abstract class ComicTile extends StatelessWidget {
             context: App.globalContext!,
             builder: (context) => buildFavoriteDialog(context))),
       ),
+      if (markItem != null)
+        DesktopMenuEntry(
+          text: "标记".tl,
+          onClick: () => Future.microtask(() => showComicMarksDialog(markItem)),
+        ),
       DesktopMenuEntry(
         text: "屏蔽".tl,
         onClick: () => Future.microtask(showBlockPane),
@@ -232,15 +259,16 @@ abstract class ComicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final markItem = handlesMarks ? null : favoriteItem;
     var type = appdata.settings[44].split(',').first;
     Widget child;
     bool detailedMode;
     if (type == "0" || type == "3") {
       detailedMode = true;
-      child = _buildDetailedMode(context);
+      child = _buildDetailedMode(context, markItem);
     } else {
       detailedMode = false;
-      child = _buildBriefMode(context);
+      child = _buildBriefMode(context, markItem);
     }
     if (comicID == null) {
       return child;
@@ -306,14 +334,34 @@ abstract class ComicTile extends StatelessWidget {
     );
   }
 
-  Widget _buildDetailedMode(BuildContext context) {
+  Widget _buildDetailedMode(BuildContext context, FavoriteItem? markItem) {
+    final ownSub = buildSubDescription(context);
+    Widget? subDescription = ownSub;
+    Widget? fullWidthSubDescription;
+    if (markItem != null) {
+      if (ownSub == null) {
+        subDescription = ComicMarksStrip(comic: markItem);
+      } else {
+        subDescription = null;
+        fullWidthSubDescription = _CombinedComicSubDescription(
+          ownSub: ownSub,
+          comic: markItem,
+        );
+      }
+    }
     return LayoutBuilder(builder: (context, constrains) {
       final height = constrains.maxHeight - 16;
       return InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap_,
-          onLongPress: enableLongPressed ? onLongTap_ : null,
-          onSecondaryTapDown: onSecondaryTap_,
+          onLongPress: enableLongPressed
+              ? (markItem != null
+                  ? () => _showLongTapMenu(markItem: markItem)
+                  : onLongTap_)
+              : null,
+          onSecondaryTapDown: markItem != null
+              ? (details) => _showSecondaryMenu(details, markItem: markItem)
+              : onSecondaryTap_,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 24, 8),
             child: Row(
@@ -337,7 +385,8 @@ abstract class ComicTile extends StatelessWidget {
                         : "[${pages}P]${title.replaceAll("\n", "")}",
                     user: subTitle,
                     description: description,
-                    subDescription: buildSubDescription(context),
+                    subDescription: subDescription,
+                    fullWidthSubDescription: fullWidthSubDescription,
                     badge: badge,
                     tags: tags,
                     maxLines: maxLines,
@@ -349,7 +398,19 @@ abstract class ComicTile extends StatelessWidget {
     });
   }
 
-  Widget _buildBriefMode(BuildContext context) {
+  Widget _buildBriefMode(BuildContext context, FavoriteItem? markItem) {
+    final ownBriefSub = buildBriefSubDescription(context);
+    Widget? briefSub = ownBriefSub;
+    if (markItem != null) {
+      final strip = ComicMarksStrip(comic: markItem, brief: true);
+      briefSub = ownBriefSub == null
+          ? strip
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [ownBriefSub, strip],
+            );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
       child: Material(
@@ -385,16 +446,29 @@ abstract class ComicTile extends StatelessWidget {
                           bottomRight: Radius.circular(8))),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                    child: Text(
-                      title.replaceAll("\n", ""),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 14.0,
-                        color: Colors.white,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: () {
+                      final titleWidget = Text(
+                        title.replaceAll("\n", ""),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w500,
+                          fontSize: 14.0,
+                          color: Colors.white,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                      if (briefSub == null) {
+                        return titleWidget;
+                      }
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          briefSub,
+                          titleWidget,
+                        ],
+                      );
+                    }(),
                   ),
                 )),
             Positioned.fill(
@@ -402,8 +476,15 @@ abstract class ComicTile extends StatelessWidget {
                 color: Colors.transparent,
                 child: InkWell(
                   onTap: onTap_,
-                  onLongPress: enableLongPressed ? onLongTap_ : null,
-                  onSecondaryTapDown: onSecondaryTap_,
+                  onLongPress: enableLongPressed
+                      ? (markItem != null
+                          ? () => _showLongTapMenu(markItem: markItem)
+                          : onLongTap_)
+                      : null,
+                  onSecondaryTapDown: markItem != null
+                      ? (details) =>
+                          _showSecondaryMenu(details, markItem: markItem)
+                      : onSecondaryTap_,
                   borderRadius: BorderRadius.circular(8),
                   child: const SizedBox.expand(),
                 ),
@@ -416,12 +497,51 @@ abstract class ComicTile extends StatelessWidget {
   }
 }
 
+/// Renders a tile's own sub description (such as E-Hentai rating stars) and the
+/// comic's marks strip on a single row so narrow tiles do not overflow.
+class _CombinedComicSubDescription extends StatelessWidget {
+  const _CombinedComicSubDescription({
+    required this.ownSub,
+    required this.comic,
+  });
+
+  final Widget ownSub;
+  final FavoriteItem comic;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: LocalFavoritesManager().marksVersion,
+      builder: (context, _, __) {
+        final marks = LocalFavoritesManager().getMarks(comic);
+        if (marks.isEmpty) {
+          return ownSub;
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            ownSub,
+            const SizedBox(width: 6),
+            Expanded(
+              child: ComicMarksStrip(
+                comic: comic,
+                padding: EdgeInsets.zero,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _ComicDescription extends StatelessWidget {
   const _ComicDescription(
       {required this.title,
       required this.user,
       required this.description,
       this.subDescription,
+      this.fullWidthSubDescription,
       this.badge,
       this.maxLines = 2,
       this.tags});
@@ -430,15 +550,16 @@ class _ComicDescription extends StatelessWidget {
   final String user;
   final String description;
   final Widget? subDescription;
+  final Widget? fullWidthSubDescription;
   final String? badge;
   final List<String>? tags;
   final int maxLines;
 
   @override
   Widget build(BuildContext context) {
-    if (tags != null) {
-      tags!.removeWhere((element) => element.removeAllBlank == "");
-    }
+    // The list may belong to the comic and may not be changeable (a const
+    // list), so the blank tags are left out of a copy.
+    var tags = this.tags?.where((t) => t.removeAllBlank != "").toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -470,7 +591,7 @@ class _ComicDescription extends StatelessWidget {
                   clipBehavior: Clip.antiAlias,
                   crossAxisAlignment: WrapCrossAlignment.end,
                   children: [
-                    for (var s in tags!)
+                    for (var s in tags)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(0, 0, 4, 3),
                         child: Container(
@@ -498,6 +619,7 @@ class _ComicDescription extends StatelessWidget {
         const SizedBox(
           height: 2,
         ),
+        if (fullWidthSubDescription != null) fullWidthSubDescription!,
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -511,6 +633,8 @@ class _ComicDescription extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 12.0,
                     ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),

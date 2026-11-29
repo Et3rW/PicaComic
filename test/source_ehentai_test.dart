@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pica_comic/base.dart';
+import 'package:pica_comic/comic_source/built_in/ehentai.dart';
 import 'package:pica_comic/network/eh_network/eh_main_network.dart';
 import 'package:pica_comic/network/eh_network/eh_models.dart';
 
@@ -181,6 +182,39 @@ void main() {
       await EhNetwork().search('female:"big breasts | 巨乳" touhou');
       expect(Uri.parse(http.urls.last).queryParameters['f_search'],
           r'female:"big breasts$" touhou');
+    });
+  });
+
+  group('favorites search', () {
+    test('ehFavoritesUrl', () {
+      const base = 'https://e-hentai.org';
+      expect(ehFavoritesUrl(base, '-1'), '$base/favorites.php');
+      expect(ehFavoritesUrl(base, null), '$base/favorites.php');
+      expect(ehFavoritesUrl(base, '3'), '$base/favorites.php?favcat=3');
+      expect(ehFavoritesUrl(base, '3', keyword: '  '),
+          '$base/favorites.php?favcat=3');
+      var url = Uri.parse(
+          ehFavoritesUrl(base, '-1', keyword: ' artist:"a b" & c '));
+      expect(url.path, '/favorites.php');
+      expect(url.queryParameters, {'f_search': 'artist:"a b" & c'});
+      url = Uri.parse(ehFavoritesUrl(base, '0', keyword: '中文'));
+      expect(url.queryParameters, {'favcat': '0', 'f_search': '中文'});
+    });
+
+    test('searchFavorites asks the site and pages through next links',
+        () async {
+      http.file('favorites.php', 'eh/list_extended.html');
+      http.file('next=4329782', 'eh/list_extended.html');
+      final search = ehentai.favoriteData!.searchFavorites!;
+      final first = await search('touhou', 1, '2');
+      expect(first.errorMessage, isNull);
+      expect(first.data, isNotEmpty);
+      final asked = Uri.parse(http.urls.last);
+      expect(asked.path, '/favorites.php');
+      expect(asked.queryParameters, {'favcat': '2', 'f_search': 'touhou'});
+      final second = await search('touhou', 2, '2');
+      expect(second.errorMessage, isNull);
+      expect(http.urls.last, 'https://e-hentai.org/?f_cats=767&next=4329782');
     });
   });
 }

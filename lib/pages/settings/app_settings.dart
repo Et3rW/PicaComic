@@ -504,71 +504,239 @@ void clearUserData(BuildContext context) {
           ));
 }
 
-void exportDataSetting(BuildContext context) {
-  void export(bool includeDownloads) async {
-    var dialog = showLoadingDialog(context, allowCancel: false);
-    var res = await runExportData(includeDownloads);
-    if (context.mounted) {
-      if (res) {
-        dialog.close();
-        showToast(message: "成功导出".tl);
-      } else {
-        dialog.close();
-        showToast(message: "导出失败".tl);
-      }
-    }
-  }
+Set<UserDataCategory>? _lastExportCategories;
 
-  showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-            title: Text("导出用户数据".tl),
-            content: Text("将导出设置, 账号, 历史记录, 下载内容, 本地收藏等数据".tl),
-            actions: [
-              TextButton(
-                  onPressed: () => App.globalBack(), child: Text("取消".tl)),
-              TextButton(
-                  onPressed: () {
-                    App.globalBack();
-                    export(false);
-                  },
-                  child: Text("导出不含下载的数据".tl)),
-              TextButton(
-                  onPressed: () {
-                    App.globalBack();
-                    export(true);
-                  },
-                  child: Text("导出所有数据".tl))
-            ],
-          ));
+@visibleForTesting
+void resetLastExportCategories() {
+  _lastExportCategories = null;
 }
 
-void importDataSetting(BuildContext context) {
-  showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-            title: Text("导入用户数据".tl),
-            content: Text("${"将导入设置, 账号, 历史记录, 下载内容, 本地收藏等数据, 现在的所有数据将会被覆盖".tl}"
-                "\n${"如果导入的数据中包含下载数据, 则当前的下载数据也将被覆盖".tl}"),
-            actions: [
-              TextButton(
-                  onPressed: () => App.globalBack(), child: Text("取消".tl)),
-              TextButton(
-                  onPressed: () {
-                    App.globalBack();
-                    var dialog = showLoadingDialog(context, allowCancel: false);
-                    importData().then((v) {
-                      dialog.close();
-                      if (v) {
-                        showToast(message: "成功导入".tl);
+class UserDataExportDialog extends StatefulWidget {
+  const UserDataExportDialog({
+    super.key,
+    required this.initialSelection,
+  });
+
+  final Set<UserDataCategory> initialSelection;
+
+  @override
+  State<UserDataExportDialog> createState() => _UserDataExportDialogState();
+}
+
+class _UserDataExportDialogState extends State<UserDataExportDialog> {
+  late final Set<UserDataCategory> _selected =
+      Set<UserDataCategory>.from(widget.initialSelection);
+
+  @override
+  Widget build(BuildContext context) {
+    final errorColor = Theme.of(context).colorScheme.error;
+    return AlertDialog(
+      title: Text("导出用户数据".tl),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final category in UserDataCategory.values)
+                CheckboxListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _selected.contains(category),
+                  onChanged: (checked) {
+                    setState(() {
+                      if (checked == true) {
+                        _selected.add(category);
                       } else {
-                        showToast(message: "导入失败".tl);
+                        _selected.remove(category);
                       }
                     });
                   },
-                  child: Text("继续".tl))
+                  title: Text(category.labelKey.tl),
+                  subtitle: category.containsCredentials &&
+                          _selected.contains(category)
+                      ? Text(
+                          "包含密码或登录信息, 请妥善保管导出的文件".tl,
+                          style: TextStyle(fontSize: 12, color: errorColor),
+                        )
+                      : null,
+                ),
             ],
-          ));
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text("取消".tl),
+        ),
+        TextButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.of(context)
+                  .pop(Set<UserDataCategory>.from(_selected)),
+          child: Text("导出".tl),
+        ),
+      ],
+    );
+  }
+}
+
+class UserDataImportDialog extends StatefulWidget {
+  const UserDataImportDialog({
+    super.key,
+    required this.availableCategories,
+  });
+
+  final Set<UserDataCategory> availableCategories;
+
+  @override
+  State<UserDataImportDialog> createState() => _UserDataImportDialogState();
+}
+
+class _UserDataImportDialogState extends State<UserDataImportDialog> {
+  late final List<UserDataCategory> _ordered = [
+    for (final category in UserDataCategory.values)
+      if (widget.availableCategories.contains(category)) category,
+  ];
+  late final Set<UserDataCategory> _selected =
+      UserDataCategory.defaultImportCategories(_ordered);
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text("导入用户数据".tl),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final category in _ordered)
+                CheckboxListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _selected.contains(category),
+                  onChanged: (checked) {
+                    setState(() {
+                      if (checked == true) {
+                        _selected.add(category);
+                      } else {
+                        _selected.remove(category);
+                      }
+                    });
+                  },
+                  title: Row(
+                    children: [
+                      Expanded(child: Text(category.labelKey.tl)),
+                      const SizedBox(width: 8),
+                      Text(
+                        category.importMode.labelKey.tl,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  subtitle: category.importMode == UserDataImportMode.replace &&
+                          _selected.contains(category)
+                      ? Text(
+                          "将删除本机现有的@item, 换成文件里的".tlParams({
+                            "item": category.labelKey.tl,
+                          }),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colorScheme.error,
+                          ),
+                        )
+                      : null,
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text("取消".tl),
+        ),
+        TextButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.of(context)
+                  .pop(Set<UserDataCategory>.from(_selected)),
+          child: Text("导入".tl),
+        ),
+      ],
+    );
+  }
+}
+
+void exportDataSetting(BuildContext context) async {
+  final chosen = await showDialog<Set<UserDataCategory>>(
+    context: context,
+    builder: (context) => UserDataExportDialog(
+      initialSelection:
+          _lastExportCategories ?? UserDataCategory.defaultExportCategories,
+    ),
+  );
+  if (chosen == null || chosen.isEmpty || !context.mounted) {
+    return;
+  }
+  _lastExportCategories = Set<UserDataCategory>.from(chosen);
+  var dialog = showLoadingDialog(context, allowCancel: false);
+  var res = await runExportData(chosen);
+  dialog.close();
+  if (context.mounted) {
+    showToast(message: res ? "成功导出".tl : "导出失败".tl);
+  }
+}
+
+void importDataSetting(BuildContext context) async {
+  final filePath = await pickImportDataFile();
+  if (filePath == null || !context.mounted) {
+    return;
+  }
+  final inspectDialog = showLoadingDialog(context, allowCancel: false);
+  Set<UserDataCategory> available;
+  try {
+    available = await inspectUserDataFile(filePath);
+  } catch (_) {
+    inspectDialog.close();
+    if (context.mounted) {
+      showToast(message: "导入失败".tl);
+    }
+    return;
+  }
+  inspectDialog.close();
+  if (!context.mounted) {
+    return;
+  }
+  if (available.isEmpty) {
+    showToast(message: "导入失败".tl);
+    return;
+  }
+  final chosen = await showDialog<Set<UserDataCategory>>(
+    context: context,
+    builder: (context) => UserDataImportDialog(
+      availableCategories: available,
+    ),
+  );
+  if (chosen == null || chosen.isEmpty || !context.mounted) {
+    return;
+  }
+  final dialog = showLoadingDialog(context, allowCancel: false);
+  final res = await importData(filePath, chosen);
+  dialog.close();
+  if (context.mounted) {
+    showToast(message: res ? "成功导入".tl : "导入失败".tl);
+  }
 }
 
 void syncDataSettings(BuildContext context) {

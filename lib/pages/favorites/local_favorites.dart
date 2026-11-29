@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
 import 'package:pica_comic/pages/download_page.dart';
 import 'main_favorites_page.dart';
+import 'local_favorites_marks.dart';
 import 'network_to_local.dart';
 import 'package:pica_comic/foundation/local_favorites.dart';
 import 'package:pica_comic/components/components.dart';
@@ -23,6 +24,8 @@ import '../../network/jm_network/jm_network.dart';
 import '../../network/nhentai_network/nhentai_main_network.dart';
 import '../../network/picacg_network/methods.dart';
 import '../../tools/io_tools.dart';
+import '../../network/rule34video/models.dart';
+import '../rule34video/r34_video_page.dart';
 
 extension LocalFavoritesExt on FavoriteItem {
   void addDownload() {
@@ -347,6 +350,14 @@ class LocalFavoriteTile extends ComicTile {
       DownloadManager().isExists(comic.toDownloadId()) ? "已下载".tl : null;
 
   @override
+  Widget? buildSubDescription(BuildContext context) =>
+      ComicMarksStrip(comic: comic);
+
+  @override
+  Widget? buildBriefSubDescription(BuildContext context) =>
+      ComicMarksStrip(comic: comic, brief: true);
+
+  @override
   bool get enableLongPressed => _enableLongPressed;
 
   @override
@@ -354,6 +365,9 @@ class LocalFavoriteTile extends ComicTile {
 
   @override
   bool get showFavorite => false;
+
+  @override
+  bool get handlesMarks => true;
 
   @override
   Widget get image => () {
@@ -504,6 +518,10 @@ class LocalFavoriteTile extends ComicTile {
           onClick: editTags,
         ),
         DesktopMenuEntry(
+          text: "标记".tl,
+          onClick: () => showComicMarksDialog(comic),
+        ),
+        DesktopMenuEntry(
           text: "下载".tl,
           onClick: () {
             comic.addDownload();
@@ -535,80 +553,91 @@ class LocalFavoriteTile extends ComicTile {
         builder: (context) => Dialog(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 400),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: SelectableText(
-                        title.replaceAll("\n", ""),
-                        style: const TextStyle(fontSize: 22),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: SelectableText(
+                          title.replaceAll("\n", ""),
+                          style: const TextStyle(fontSize: 22),
+                        ),
                       ),
-                    ),
-                    const Divider(),
-                    ListTile(
-                      leading: const Icon(Icons.article),
-                      title: Text("查看详情".tl),
-                      onTap: () {
-                        App.back(context);
-                        showInfo();
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.bookmark_remove),
-                      title: Text("取消收藏".tl),
-                      onTap: () {
-                        App.globalBack();
-                        LocalFavoritesManager().deleteComic(folderName, comic);
-                        onDelete();
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.chrome_reader_mode_rounded),
-                      title: Text("阅读".tl),
-                      onTap: () {
-                        App.globalBack();
-                        read();
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.copy),
-                      title: Text("复制到".tl),
-                      onTap: () {
-                        App.globalBack();
-                        copyTo();
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.edit_note),
-                      title: Text("编辑标签".tl),
-                      onTap: () {
-                        App.globalBack();
-                        editTags();
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.download),
-                      title: Text("下载".tl),
-                      onTap: () {
-                        App.globalBack();
-                        comic.addDownload();
-                        showToast(message: "已添加下载任务".tl);
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.update),
-                      title: Text("更新漫画信息".tl),
-                      onTap: () {
-                        App.globalBack();
-                        UpdateFavoritesInfoDialog.show([comic], folderName);
-                      },
-                    ),
-                    const SizedBox(
-                      height: 16,
-                    ),
-                  ],
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.article),
+                        title: Text("查看详情".tl),
+                        onTap: () {
+                          App.back(context);
+                          showInfo();
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.bookmark_remove),
+                        title: Text("取消收藏".tl),
+                        onTap: () {
+                          App.globalBack();
+                          LocalFavoritesManager()
+                              .deleteComic(folderName, comic);
+                          onDelete();
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.chrome_reader_mode_rounded),
+                        title: Text("阅读".tl),
+                        onTap: () {
+                          App.globalBack();
+                          read();
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.copy),
+                        title: Text("复制到".tl),
+                        onTap: () {
+                          App.globalBack();
+                          copyTo();
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.edit_note),
+                        title: Text("编辑标签".tl),
+                        onTap: () {
+                          App.globalBack();
+                          editTags();
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.label_outline),
+                        title: Text("标记".tl),
+                        onTap: () {
+                          App.globalBack();
+                          showComicMarksDialog(comic);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.download),
+                        title: Text("下载".tl),
+                        onTap: () {
+                          App.globalBack();
+                          comic.addDownload();
+                          showToast(message: "已添加下载任务".tl);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.update),
+                        title: Text("更新漫画信息".tl),
+                        onTap: () {
+                          App.globalBack();
+                          UpdateFavoritesInfoDialog.show([comic], folderName);
+                        },
+                      ),
+                      const SizedBox(
+                        height: 16,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ));
@@ -622,6 +651,11 @@ class LocalFavoriteTile extends ComicTile {
         download.read();
         return;
       }
+    }
+    // A video is played, not read.
+    if (comic.type.key == rule34videoKey.hashCode) {
+      playR34Video(comic.target);
+      return;
     }
     bool cancel = false;
     var controller = showLoadingDialog(
