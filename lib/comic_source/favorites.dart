@@ -27,6 +27,13 @@ class FavoriteData{
 
   final AddOrDelFavFunc? addOrDelFavorite;
 
+  /// Optional site-side search inside favorites.
+  ///
+  /// Like [loadComic], `Res.subData` is the total page count when known.
+  /// When null, the app loads favorites page by page and filters locally.
+  final Future<Res<List<BaseComic>>> Function(String keyword, int page,
+      [String? folder])? searchFavorites;
+
   const FavoriteData({
     required this.key,
     required this.title,
@@ -36,7 +43,8 @@ class FavoriteData{
     this.deleteFolder,
     this.addFolder,
     this.allFavoritesId,
-    this.addOrDelFavorite});
+    this.addOrDelFavorite,
+    this.searchFavorites});
 }
 
 FavoriteData getFavoriteData(String key){

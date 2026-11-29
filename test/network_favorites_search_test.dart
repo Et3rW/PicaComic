@@ -1,14 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pica_comic/base.dart';
+import 'package:pica_comic/comic_source/built_in/nhentai.dart';
 import 'package:pica_comic/comic_source/comic_source.dart';
 import 'package:pica_comic/foundation/app.dart';
 import 'package:pica_comic/foundation/local_favorites.dart';
 import 'package:pica_comic/network/base_comic.dart';
+import 'package:pica_comic/network/cookie_jar.dart';
 import 'package:pica_comic/network/download.dart';
+import 'package:pica_comic/network/nhentai_network/nhentai_main_network.dart';
 import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/pages/favorites/main_favorites_page.dart';
 import 'package:pica_comic/pages/favorites/network_favorite_page.dart';
@@ -761,6 +766,331 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: SizedBox()));
       await tester.pump(const Duration(seconds: 1));
       expect(requested, [1]);
+    });
+  });
+
+  group('NhentaiNetwork.getFavorites query parameter', () {
+    final network = NhentaiNetwork();
+    late SingleInstanceCookieJar cookies;
+    late List<Uri> requests;
+    late bool savedLogged;
+
+    setUp(() {
+      cookies = SingleInstanceCookieJar(':memory:');
+      network.cookieJar = cookies;
+      savedLogged = network.logged;
+      network.logged = true;
+      cookies.saveFromResponse(Uri.parse(network.baseUrl), [
+        Cookie('access_token', 'test-token')
+          ..domain = '.nhentai.net'
+          ..path = '/',
+      ]);
+      requests = [];
+      network.dio = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          if (options.uri.path == '/api/v2/cdn') {
+            handler.resolve(Response<String>(
+              requestOptions: options,
+              statusCode: 200,
+              data: jsonEncode({
+                'image_servers': ['https://i9.example'],
+                'thumb_servers': ['https://t9.example'],
+              }),
+            ));
+            return;
+          }
+          requests.add(options.uri);
+          handler.resolve(Response<String>(
+            requestOptions: options,
+            statusCode: 200,
+            data: jsonEncode({
+              'result': [
+                {
+                  'id': 501,
+                  'media_id': '501',
+                  'english_title': 'Favorite Result',
+                  'thumbnail': 'galleries/501/thumb.webp',
+                  'tag_ids': [20905],
+                  'blacklisted': false,
+                },
+              ],
+              'num_pages': 3,
+            }),
+          ));
+        }));
+    });
+
+    tearDown(() {
+      network.dio.close();
+      network.cookieJar = null;
+      network.logged = savedLogged;
+      cookies.dispose();
+      SingleInstanceCookieJar.instance = null;
+    });
+
+    test('sends q when query is non-empty and omits q when null or blank',
+        () async {
+      final withQuery = await network.getFavorites(2, query: '  abc  ');
+      expect(withQuery.error, isFalse);
+      expect(withQuery.subData, 3);
+      expect(requests.last.path, '/api/v2/favorites');
+      expect(requests.last.queryParameters, {'page': '2', 'q': 'abc'});
+
+      final noQuery = await network.getFavorites(1);
+      expect(noQuery.error, isFalse);
+      expect(requests.last.path, '/api/v2/favorites');
+      expect(requests.last.queryParameters, {'page': '1'});
+      expect(requests.last.queryParameters.containsKey('q'), isFalse);
+
+      final blankQuery = await network.getFavorites(3, query: '   \t ');
+      expect(blankQuery.error, isFalse);
+      expect(requests.last.queryParameters, {'page': '3'});
+      expect(requests.last.queryParameters.containsKey('q'), isFalse);
+
+      // nhentai FavoriteData wires searchFavorites to getFavorites(page, query: keyword).
+      final viaSource =
+          await nhentai.favoriteData!.searchFavorites!('touhou', 2);
+      expect(viaSource.error, isFalse);
+      expect(requests.last.path, '/api/v2/favorites');
+      expect(requests.last.queryParameters, {'page': '2', 'q': 'touhou'});
+    });
+  });
+
+  group('NetworkFavoriteSearchPage site search mode', () {
+    ComicSource registerFakeSource(FavoriteData favData,
+        {String key = 'fake_site'}) {
+      final source = ComicSource.named(
+        name: 'FakeSite',
+        key: key,
+        filePath: 'test',
+        favoriteData: favData,
+        comicTileBuilderOverride: (context, comic, menuOptions) => Card(
+          key: ValueKey('tile_${comic.id}'),
+          child: Center(child: Text(comic.title)),
+        ),
+      );
+      ComicSource.sources.add(source);
+      return source;
+    }
+
+    testWidgets(
+        'searches only on submit, keeps site results unfiltered, deduplicates same submit, and resets on new keyword',
+        (tester) async {
+      var loadComicCalls = 0;
+      final searchCalls = <(String, int, String?)>[];
+
+      final favData = FavoriteData(
+        key: 'site_basic',
+        title: 'SiteFav',
+        multiFolder: false,
+        loadComic: (page, [folder]) async {
+          loadComicCalls++;
+          return const Res([]);
+        },
+        searchFavorites: (keyword, page, [folder]) async {
+          searchCalls.add((keyword, page, folder));
+          if (keyword == 'abc') {
+            return Res([
+              // Does not contain "abc", proving no local filtering is applied.
+              _comic('1', 'Unrelated Title'),
+              _comic('2', 'Another Match'),
+            ], subData: 2);
+          }
+          return Res([_comic('3', 'Different Query Result')], subData: 1);
+        },
+      );
+      registerFakeSource(favData, key: 'site_basic');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NetworkFavoriteSearchPage(
+            data: favData,
+            folderName: 'SiteFav',
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Empty state shows enter-to-search hint and no local status line.
+      expect(find.text('输入关键词后按回车搜索'), findsOneWidget);
+      expect(find.text('停止'), findsNothing);
+      expect(find.text('继续'), findsNothing);
+
+      // Typing does not trigger searchFavorites or loadComic.
+      await tester.enterText(find.byType(TextField), '  abc  ');
+      await tester.pump();
+      expect(searchCalls, isEmpty);
+      expect(loadComicCalls, 0);
+
+      // Submitting sends page 1 with the trimmed keyword.
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+
+      expect(searchCalls, [('abc', 1, null)]);
+      expect(loadComicCalls, 0);
+      expect(find.text('Unrelated Title'), findsOneWidget);
+      expect(find.text('Another Match'), findsOneWidget);
+      // Local status line is not shown in site search mode.
+      expect(find.textContaining('已加载'), findsNothing);
+      expect(find.text('停止'), findsNothing);
+
+      // Submitting the same trimmed keyword again does not send a new request.
+      await tester.enterText(find.byType(TextField), 'abc');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('abc', 1, null)]);
+
+      // Submitting a different keyword starts fresh at page 1.
+      await tester.enterText(find.byType(TextField), 'xyz');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('abc', 1, null), ('xyz', 1, null)]);
+      expect(find.text('Different Query Result'), findsOneWidget);
+      expect(find.text('Unrelated Title'), findsNothing);
+
+      // Submitting empty text shows hint and sends nothing.
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('abc', 1, null), ('xyz', 1, null)]);
+      expect(find.text('输入关键词后按回车搜索'), findsOneWidget);
+      expect(loadComicCalls, 0);
+    });
+
+    testWidgets('scrolling to the end loads page 2 and stops at subData',
+        (tester) async {
+      final searchCalls = <(String, int)>[];
+
+      final favData = FavoriteData(
+        key: 'site_paging',
+        title: 'PagingFav',
+        multiFolder: false,
+        loadComic: (page, [folder]) async => const Res([]),
+        searchFavorites: (keyword, page, [folder]) async {
+          searchCalls.add((keyword, page));
+          if (page == 1) {
+            return Res(
+              [
+                for (var i = 1; i <= 20; i++) _comic('p1_$i', 'Page1 Comic $i'),
+              ],
+              subData: 2,
+            );
+          }
+          return Res(
+            [
+              _comic('p2_1', 'Page2 Comic 1'),
+              _comic('p2_2', 'Page2 Comic 2'),
+            ],
+            subData: 2,
+          );
+        },
+      );
+      registerFakeSource(favData, key: 'site_paging');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NetworkFavoriteSearchPage(
+            data: favData,
+            folderName: 'PagingFav',
+          ),
+        ),
+      );
+
+      await tester.enterText(find.byType(TextField), 'cat');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+
+      // Only page 1 loaded initially.
+      expect(searchCalls, [('cat', 1)]);
+      expect(find.text('Page1 Comic 1'), findsOneWidget);
+
+      // Scroll to the bottom to trigger page 2.
+      final scrollable = find.byType(CustomScrollView);
+      await tester.drag(scrollable, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+
+      expect(searchCalls, [('cat', 1), ('cat', 2)]);
+
+      // Dragging further past page 2 (subData == 2) must not request page 3.
+      await tester.drag(scrollable, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('cat', 1), ('cat', 2)]);
+      expect(find.text('Page2 Comic 2'), findsOneWidget);
+    });
+
+    testWidgets('shows retry on page 1 and page 2 errors, keeping earlier items',
+        (tester) async {
+      final searchCalls = <(String, int)>[];
+      var failPage1Once = true;
+      var failPage2Once = true;
+
+      final favData = FavoriteData(
+        key: 'site_err',
+        title: 'ErrFav',
+        multiFolder: false,
+        loadComic: (page, [folder]) async => const Res([]),
+        searchFavorites: (keyword, page, [folder]) async {
+          searchCalls.add((keyword, page));
+          if (page == 1 && failPage1Once) {
+            failPage1Once = false;
+            return const Res.error('请求太频繁, 请稍后再试');
+          }
+          if (page == 1) {
+            return Res(
+              [for (var i = 1; i <= 15; i++) _comic('e1_$i', 'First $i')],
+              subData: 2,
+            );
+          }
+          if (page == 2 && failPage2Once) {
+            failPage2Once = false;
+            return const Res.error('Page 2 failed');
+          }
+          return Res([_comic('e2_1', 'Second Page Item')], subData: 2);
+        },
+      );
+      registerFakeSource(favData, key: 'site_err');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NetworkFavoriteSearchPage(
+            data: favData,
+            folderName: 'ErrFav',
+          ),
+        ),
+      );
+
+      // Page 1 fails -> shows error and Retry button.
+      await tester.enterText(find.byType(TextField), 'dog');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+
+      expect(searchCalls, [('dog', 1)]);
+      expect(find.text('请求太频繁, 请稍后再试'), findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+
+      // Re-submitting the same keyword after an error retries page 1.
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('dog', 1), ('dog', 1)]);
+      expect(find.text('First 1'), findsOneWidget);
+
+      // Scroll to bottom -> page 2 fails while keeping page 1 items visible.
+      final scrollable = find.byType(CustomScrollView);
+      await tester.drag(scrollable, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('dog', 1), ('dog', 1), ('dog', 2)]);
+      expect(find.text('Page 2 failed'), findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+
+      // Scroll footer into view and tap Retry -> retries page 2 only and appends results.
+      await tester.ensureVisible(find.text('重试'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(searchCalls, [('dog', 1), ('dog', 1), ('dog', 2), ('dog', 2)]);
+      await tester.drag(scrollable, const Offset(0, -1000));
+      await tester.pumpAndSettle();
+      expect(find.text('Second Page Item'), findsOneWidget);
     });
   });
 }

@@ -30,6 +30,8 @@ final nhentai = ComicSource.named(
     title: "nhentai",
     multiFolder: false,
     loadComic: (i, [folder]) => NhentaiNetwork().getFavorites(i),
+    searchFavorites: (keyword, page, [folder]) =>
+        NhentaiNetwork().getFavorites(page, query: keyword),
     loadFolders: null,
   ),
   categoryData: CategoryData(

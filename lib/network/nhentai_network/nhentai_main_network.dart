@@ -498,12 +498,20 @@ class NhentaiNetwork {
   }
 
   // 一页 25 个
-  Future<Res<List<NhentaiComicBrief>>> getFavorites(int page) async {
+  Future<Res<List<NhentaiComicBrief>>> getFavorites(int page,
+      {String? query}) async {
     if (!logged) {
       return const Res(null, errorMessage: "login required");
     }
-    return _list('/api/v2/favorites',
-        query: {'page': '$page'}, needsLogin: true);
+    final trimmed = query?.trim();
+    return _list(
+      '/api/v2/favorites',
+      query: {
+        'page': '$page',
+        if (trimmed != null && trimmed.isNotEmpty) 'q': trimmed,
+      },
+      needsLogin: true,
+    );
   }
 
   /// 从 cookieJar 读取新版 API 的 access_token(webview 登录时已保存)
