@@ -197,7 +197,11 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                 Center(
                   child: FilledButton(
                     onPressed: () async {
-                      if (controller.text == appdata.settings[22]) return;
+                      // The same path again reopens it once it is back.
+                      if (controller.text == appdata.settings[22] &&
+                          DownloadManager().unavailablePath == null) {
+                        return;
+                      }
                       var directory = Directory(controller.text);
                       if (directory.existsSync() || controller.text == "") {
                         var oldPath = appdata.settings[22];
@@ -306,7 +310,8 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                     child: FilledButton(
                       child: Text("确认".tl),
                       onPressed: () async {
-                        if (appdata.settings[22] != current) {
+                        if (appdata.settings[22] != current ||
+                            DownloadManager().unavailablePath != null) {
                           var oldPath = appdata.settings[22];
                           appdata.settings[22] = current;
                           if (transform) {

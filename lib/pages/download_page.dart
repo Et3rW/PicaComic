@@ -16,6 +16,7 @@ import 'package:pica_comic/network/nhentai_network/nhentai_main_network.dart';
 import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/pages/picacg/comic_page.dart';
 import 'package:pica_comic/pages/reader/comic_reading_page.dart';
+import 'package:pica_comic/pages/settings/settings_page.dart';
 import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/io_tools.dart';
 import 'package:pica_comic/foundation/ui_mode.dart';
@@ -257,12 +258,32 @@ class DownloadPage extends StatelessWidget {
               body: SmoothCustomScrollView(
                 slivers: [
                   buildAppbar(context, logic),
+                  if (DownloadManager().unavailablePath != null)
+                    SliverToBoxAdapter(
+                      child: buildUnavailablePath(
+                          context, DownloadManager().unavailablePath!),
+                    ),
                   buildComics(context, logic)
                 ],
               ),
             );
           }
         });
+  }
+
+  /// Says that the chosen download directory could not be found, so the
+  /// downloads in it are not listed; the setting itself is left alone.
+  Widget buildUnavailablePath(BuildContext context, String path) {
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      color: Theme.of(context).colorScheme.errorContainer,
+      child: ListTile(
+        leading: const Icon(Icons.folder_off_outlined),
+        title: Text("无法访问下载目录".tl),
+        subtitle: Text("${"暂时使用App数据目录, 原来的下载没有丢失. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录".tl}\n$path"),
+        onTap: setDownloadFolder,
+      ),
+    );
   }
 
   Widget buildComics(BuildContext context, DownloadPageLogic logic) {

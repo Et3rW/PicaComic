@@ -83,21 +83,36 @@ class DownloadManager with _DownloadDb implements Listenable {
     }
   }
 
+  /// Stands in for the app's own download directory in tests, which have no
+  /// path provider.
+  @visibleForTesting
+  static Future<String> Function()? defaultPathOverride;
+
+  /// The download directory the user chose, when it could not be found at
+  /// startup (storage permission gone, SD card not mounted). The setting is
+  /// kept and the app directory is used until the next start.
+  String? unavailablePath;
+
   ///获取下载目录
   Future<void> _getPath() async {
-    if (appdata.settings[22] == "") {
-      final appPath = await getApplicationSupportDirectory();
-      path = "${appPath.path}/download";
+    unavailablePath = null;
+    Future<String> defaultPath() async =>
+        await defaultPathOverride?.call() ??
+        "${(await getApplicationSupportDirectory()).path}/download";
+    final chosen = appdata.settings[22];
+    if (chosen == "") {
+      path = await defaultPath();
+    } else if (Directory(chosen).existsSync()) {
+      path = chosen;
     } else {
-      path = appdata.settings[22];
-    }
-    if (App.isIOS) {
-      if (path!.startsWith('/var/mobile/Containers/Data/Application/')) {
-        if (!Directory(path!).existsSync()) {
-          final appPath = await getApplicationSupportDirectory();
-          path = "${appPath.path}/download";
-        }
+      // An iOS update moves the app container, and the downloads with it.
+      final movedContainer = App.isIOS &&
+          chosen.startsWith('/var/mobile/Containers/Data/Application/');
+      if (!movedContainer) {
+        unavailablePath = chosen;
+        Log.error("IO", "Download directory not found: $chosen");
       }
+      path = await defaultPath();
     }
     var dir = Directory(path!);
     if (!await dir.exists()) {
@@ -115,17 +130,25 @@ class DownloadManager with _DownloadDb implements Listenable {
   Future<String> updatePath(String newPath, {bool transform = true}) async {
     if (transform) {
       var source = Directory(path!);
-      final appPath = await getApplicationSupportDirectory();
-      var destination = Directory(
-        newPath == "" ? "${appPath.path}${pathSep}download" : newPath,
-      );
-      try {
-        await copyDirectory(source, destination);
-        for (var i in source.listSync()) {
-          await i.delete(recursive: true);
+      var destination = Directory(newPath == ""
+          ? await defaultPathOverride?.call() ??
+              "${(await getApplicationSupportDirectory()).path}${pathSep}download"
+          : newPath);
+      if (destination.absolute.path == source.absolute.path) {
+        // Already there, e.g. the app directory used while the chosen one
+        // was missing.
+      } else if (_hasDownloads("${destination.path}${pathSep}download.db")) {
+        // Copying would replace those records with the ones here.
+        return "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据".tl;
+      } else {
+        try {
+          await copyDirectory(source, destination);
+          for (var i in source.listSync()) {
+            await i.delete(recursive: true);
+          }
+        } catch (e) {
+          return e.toString();
         }
-      } catch (e) {
-        return e.toString();
       }
     }
 
@@ -134,6 +157,22 @@ class DownloadManager with _DownloadDb implements Listenable {
     downloading.clear();
     await init();
     return "ok";
+  }
+
+  /// Whether the download database at [dbPath] holds any comic. A file that
+  /// cannot be read counts as holding some, so it is never overwritten.
+  static bool _hasDownloads(String dbPath) {
+    if (!File(dbPath).existsSync()) return false;
+    try {
+      final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      try {
+        return db.select("select 1 from download limit 1").isNotEmpty;
+      } finally {
+        db.dispose();
+      }
+    } catch (e) {
+      return !e.toString().contains("no such table");
+    }
   }
 
   ///读取数据, 获取未完成的下载和已下载的漫画ID

@@ -246,7 +246,7 @@ Future<void> copyDirectory(Directory source, Directory destination) async {
       } else if (content is Directory) {
         Directory newDirectory = Directory(newPath);
         newDirectory.createSync();
-        copyDirectory(content.absolute, newDirectory.absolute);
+        await copyDirectory(content.absolute, newDirectory.absolute);
       }
     }
   } catch (e, s) {
@@ -276,18 +276,6 @@ Future<void> moveDirectory(Directory source, Directory destination) async {
   } catch (e, s) {
     LogManager.addLog(LogLevel.error, "IO", "$e\n$s");
     rethrow;
-  }
-}
-
-///检查下载目录是否可用, 不可用则重置
-Future<void> checkDownloadPath() async {
-  var path = appdata.settings[22];
-  if (path != "") {
-    var directory = Directory(path);
-    if (!directory.existsSync()) {
-      appdata.settings[22] = "";
-      appdata.updateSettings();
-    }
   }
 }
 
