@@ -29,6 +29,7 @@ import '../../foundation/app.dart';
 import '../../foundation/local_favorites.dart';
 import '../../network/cookie_jar.dart';
 import '../../network/download.dart';
+import '../download_page.dart' show DownloadPageLogic;
 import '../../network/eh_network/eh_main_network.dart';
 import '../../network/http_client.dart';
 import '../../network/http_proxy.dart';

@@ -96,9 +96,7 @@ class DownloadManager with _DownloadDb implements Listenable {
   ///获取下载目录
   Future<void> _getPath() async {
     unavailablePath = null;
-    Future<String> defaultPath() async =>
-        await defaultPathOverride?.call() ??
-        "${(await getApplicationSupportDirectory()).path}/download";
+    final defaultPath = _defaultPath;
     final chosen = appdata.settings[22];
     if (chosen == "") {
       path = await defaultPath();
@@ -126,37 +124,100 @@ class DownloadManager with _DownloadDb implements Listenable {
     }
   }
 
+  Future<String> _defaultPath() async =>
+      await defaultPathOverride?.call() ??
+      "${(await getApplicationSupportDirectory()).path}/download";
+
   ///更换下载目录
+  ///
+  /// The caller has already stored [newPath] in the settings.
   Future<String> updatePath(String newPath, {bool transform = true}) async {
     if (transform) {
       var source = Directory(path!);
-      var destination = Directory(newPath == ""
-          ? await defaultPathOverride?.call() ??
-              "${(await getApplicationSupportDirectory()).path}${pathSep}download"
-          : newPath);
-      if (destination.absolute.path == source.absolute.path) {
+      var destination =
+          Directory(newPath == "" ? await _defaultPath() : newPath);
+      if (_samePath(destination, source)) {
         // Already there, e.g. the app directory used while the chosen one
         // was missing.
+      } else if (_isInside(destination, source)) {
+        // Copying would copy the copy again, until the disk is full.
+        return "不能转移到当前下载目录里面的文件夹".tl;
       } else if (_hasDownloads("${destination.path}${pathSep}download.db")) {
         // Copying would replace those records with the ones here.
         return "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据".tl;
       } else {
+        // Nothing may write to the old directory while it is copied, or the
+        // new files would be deleted with it.
+        _close();
         try {
+          await destination.create(recursive: true);
           await copyDirectory(source, destination);
-          for (var i in source.listSync()) {
-            await i.delete(recursive: true);
-          }
         } catch (e) {
+          // Keep using the old directory, which is still complete.
+          _runInit = true;
+          await _getInfo();
+          await _initDb();
+          notifyListeners();
           return e.toString();
+        }
+        // The copy is complete, so the new directory is used even if some
+        // old files cannot be removed.
+        for (var i in source.listSync()) {
+          try {
+            await i.delete(recursive: true);
+          } catch (e) {
+            Log.error("IO", "Failed to delete ${i.path} after moving: $e");
+          }
         }
       }
     }
 
-    _runInit = false;
-    _db!.dispose();
-    downloading.clear();
+    _close();
     await init();
+    notifyListeners();
     return "ok";
+  }
+
+  /// Lets go of the current directory without touching its files: the
+  /// queue is paused, not cancelled, and is read again by [init].
+  void _close() {
+    _runInit = false;
+    if (isDownloading && downloading.isNotEmpty) {
+      downloading.first.pause();
+    }
+    isDownloading = false;
+    downloading.clear();
+    _downloadedFileName.clear();
+    _DownloadDb._cache.clear();
+    _db?.dispose();
+    _db = null;
+  }
+
+  /// A path as the file system sees it, so that two spellings of one
+  /// directory compare equal.
+  static String _canonical(Directory dir) {
+    var p = dir.absolute.path;
+    try {
+      if (dir.existsSync()) p = dir.resolveSymbolicLinksSync();
+    } catch (_) {}
+    p = p.replaceAll('\\', '/').replaceFirst(RegExp(r'/+$'), '');
+    // The default file systems of Windows and macOS ignore case.
+    if (Platform.isWindows || Platform.isMacOS) p = p.toLowerCase();
+    return p;
+  }
+
+  static bool _samePath(Directory a, Directory b) =>
+      _canonical(a) == _canonical(b);
+
+  static bool _isInside(Directory dir, Directory parent) {
+    // A directory that does not exist yet may still lie under a link.
+    var d = _canonical(dir);
+    var p = _canonical(parent);
+    if (!dir.existsSync() && dir.parent.existsSync()) {
+      d = "${_canonical(dir.parent)}/${dir.uri.pathSegments.where((e) => e.isNotEmpty).last}";
+      if (Platform.isWindows || Platform.isMacOS) d = d.toLowerCase();
+    }
+    return d.startsWith('$p/');
   }
 
   /// Whether the download database at [dbPath] holds any comic. A file that

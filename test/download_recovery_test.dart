@@ -128,6 +128,12 @@ void main() {
 
       final service = DownloadRecoveryService();
       final scanned = service.scan();
+      // The page scans in another isolate; it must find the same.
+      final inBackground = await service.scanInBackground();
+      expect(inBackground.map((f) => f.directoryName).toSet(),
+          scanned.map((f) => f.directoryName).toSet());
+      expect(inBackground.map((f) => f.candidates.length),
+          scanned.map((f) => f.candidates.length));
 
       expect(scanned.map((f) => f.directoryName).toSet(), {
         favFolder,

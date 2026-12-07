@@ -38,8 +38,7 @@ class _DownloadRecoveryPageState extends State<DownloadRecoveryPage> {
     setState(() {
       _loading = true;
     });
-    await Future<void>.delayed(Duration.zero);
-    final folders = _service.scan();
+    final folders = await _service.scanInBackground();
     if (!mounted) return;
     setState(() {
       _folders = folders;

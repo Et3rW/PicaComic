@@ -143,6 +143,35 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
   String current = appdata.settings[22];
   bool transform = true;
 
+  /// A move in progress; a second tap would copy again.
+  bool _busy = false;
+
+  Future<void> _apply(String newPath, void Function() close) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      var oldPath = appdata.settings[22];
+      appdata.settings[22] = newPath;
+      if (transform) {
+        showToast(message: "正在复制文件".tl);
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
+      var res = await downloadManager.updatePath(newPath, transform: transform);
+      if (res == "ok") {
+        hideAllMessages();
+        close();
+        showToast(message: "更新成功".tl);
+        appdata.updateSettings();
+        StateController.findOrNull<DownloadPageLogic>()?.refresh();
+      } else {
+        appdata.settings[22] = oldPath;
+        showToast(message: res);
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SimpleDialog(
@@ -204,26 +233,11 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                       }
                       var directory = Directory(controller.text);
                       if (directory.existsSync() || controller.text == "") {
-                        var oldPath = appdata.settings[22];
-                        appdata.settings[22] = controller.text;
-                        if (transform) {
-                          showToast(message: "正在复制文件".tl);
-                          await Future.delayed(
-                              const Duration(milliseconds: 200));
-                        }
-                        var res = await downloadManager
-                            .updatePath(controller.text, transform: transform);
-                        if (res == "ok") {
-                          hideAllMessages();
+                        await _apply(controller.text, () {
                           if (context.mounted) {
                             context.pop();
                           }
-                          showToast(message: "更新成功".tl);
-                          appdata.updateSettings();
-                        } else {
-                          appdata.settings[22] = oldPath;
-                          showToast(message: res);
-                        }
+                        });
                       } else {
                         showToast(message: "目录不存在".tl);
                       }
@@ -312,23 +326,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                       onPressed: () async {
                         if (appdata.settings[22] != current ||
                             DownloadManager().unavailablePath != null) {
-                          var oldPath = appdata.settings[22];
-                          appdata.settings[22] = current;
-                          if (transform) {
-                            showToast(message: "正在复制文件".tl);
-                            await Future.delayed(
-                                const Duration(milliseconds: 200));
-                          }
-                          var res = await downloadManager.updatePath(current,
-                              transform: transform);
-                          if (res == "ok") {
-                            App.globalBack();
-                            showToast(message: "更新成功".tl);
-                            appdata.updateSettings();
-                          } else {
-                            appdata.settings[22] = oldPath;
-                            showToast(message: res);
-                          }
+                          await _apply(current, App.globalBack);
                         } else {
                           App.globalBack();
                         }

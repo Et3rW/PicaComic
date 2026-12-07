@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:pica_comic/comic_source/comic_source.dart';
 import 'package:pica_comic/foundation/history.dart';
@@ -556,6 +557,24 @@ class DownloadRecoveryService {
       referencedDirectories: _downloadManager.getReferencedDirectories(),
       candidatePool: candidatePool,
     );
+  }
+
+  /// [scan] in another isolate: walking every folder and adding up its size
+  /// takes long with many downloads and would freeze the page.
+  Future<List<UnlinkedDownloadFolder>> scanInBackground() {
+    final path = _downloadManager.path;
+    if (path == null || path.isEmpty) return Future.value(const []);
+    return _scanInIsolate(path, _downloadManager.getReferencedDirectories(),
+        collectLocalRecoveryCandidates());
+  }
+
+  static Future<List<UnlinkedDownloadFolder>> _scanInIsolate(
+      String path, Set<String> referenced, List<RecoveryCandidate> pool) {
+    return Isolate.run(() => scanUnlinkedFolders(
+          downloadDir: Directory(path),
+          referencedDirectories: referenced,
+          candidatePool: pool,
+        ));
   }
 
   /// Searches [source] using its existing search API and converts results into

@@ -1,5 +1,6 @@
 {
   "zh_TW": {
+    "不能转移到当前下载目录里面的文件夹": "不能轉移到目前下載目錄裡面的資料夾",
     "暂无章节": "暫無章節",
     "恢复下载记录": "恢復下載記錄",
     "重新扫描": "重新掃描",
@@ -781,6 +782,7 @@
     "请勿反馈相关问题": "請勿回饋相關問題"
   },
   "en_US": {
+    "不能转移到当前下载目录里面的文件夹": "Cannot transfer into a folder inside the current download folder",
     "暂无章节": "No chapters",
     "恢复下载记录": "Recover Downloads",
     "重新扫描": "Rescan",

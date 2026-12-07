@@ -99,4 +99,53 @@ void main() {
     expect(res, 'ok');
     expect(File('$appDir/comic/001.jpg').existsSync(), isTrue);
   });
+
+  test('transfer into a folder inside the current one is refused', () async {
+    await DownloadManager().init();
+    File('$appDir/comic/001.jpg').createSync(recursive: true);
+    final inside = Directory('$appDir/sub')..createSync();
+
+    final res = await DownloadManager().updatePath(inside.path);
+    expect(res, isNot('ok'));
+    expect(File('$appDir/comic/001.jpg').existsSync(), isTrue);
+    expect(Directory('${inside.path}/comic').existsSync(), isFalse);
+  });
+
+  test('the same folder spelled with a trailing slash or a link is kept',
+      () async {
+    await DownloadManager().init();
+    File('$appDir/comic/001.jpg').createSync(recursive: true);
+
+    expect(await DownloadManager().updatePath('$appDir/'), 'ok');
+    expect(File('$appDir/comic/001.jpg').existsSync(), isTrue);
+
+    final link = Link('${root.path}/link')..createSync(appDir);
+    expect(await DownloadManager().updatePath(link.path), 'ok');
+    expect(File('$appDir/comic/001.jpg').existsSync(), isTrue);
+  });
+
+  test('a new folder under a link into the current one is refused', () async {
+    await DownloadManager().init();
+    File('$appDir/comic/001.jpg').createSync(recursive: true);
+    final link = Link('${root.path}/link')..createSync(appDir);
+
+    final res = await DownloadManager().updatePath('${link.path}/sub');
+    expect(res, isNot('ok'));
+    expect(File('$appDir/comic/001.jpg').existsSync(), isTrue);
+  });
+
+  test('after a move the records open from the new folder', () async {
+    Directory(appDir).createSync(recursive: true);
+    writeDownloadDb(appDir);
+    await DownloadManager().init();
+    expect(DownloadManager().isExists('jm1'), isTrue);
+
+    final target = '${root.path}/moved';
+    // The settings page stores the new path before moving.
+    appdata.settings[22] = target;
+    expect(await DownloadManager().updatePath(target), 'ok');
+    expect(DownloadManager().path, target);
+    expect(DownloadManager().isExists('jm1'), isTrue);
+    expect(File('$appDir/download.db').existsSync(), isFalse);
+  });
 }
