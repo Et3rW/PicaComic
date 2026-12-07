@@ -97,6 +97,71 @@ void main() {
     expect(store2.count, 0);
   });
 
+  group('the same service added on two devices', () {
+    // Ids are creation times, so each device has its own id for the service.
+    final there = claude.copyWith(name: 'Claude there');
+
+    TranslationSettings deviceWithKey() => otherSettings()
+      ..saveProvider(const TranslatorProvider(
+          id: 'here-1',
+          name: 'Claude here',
+          kind: TranslatorKind.anthropic,
+          url: 'https://api.anthropic.com/',
+          key: 'secret-here',
+          model: 'm'));
+
+    test('a backup without keys keeps the key and the entry here', () {
+      var here = deviceWithKey();
+      here.importJson(
+          {'providers': [there.copyWith(key: '').toJson()], 'active': 'p1'},
+          importKeys: false);
+      expect(here.providers.map((p) => p.id), ['here-1']);
+      expect(here.activeProvider?.key, 'secret-here');
+      expect(here.activeProvider?.name, 'Claude there');
+    });
+
+    test('a backup with keys updates the key of the entry here', () {
+      var here = deviceWithKey();
+      here.importJson({'providers': [there.toJson()], 'active': 'p1'});
+      expect(here.providers.map((p) => p.id), ['here-1']);
+      expect(here.activeProvider?.key, 'secret-1');
+    });
+
+    test('importing only keys finds the entry here', () {
+      var here = deviceWithKey();
+      here.importJson({'providers': [there.toJson()]}, importSettings: false);
+      expect(here.activeProvider?.key, 'secret-1');
+    });
+
+    test('a service without a key does not replace one that has it', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [
+          const TranslatorProvider(
+                  id: 'p9', name: 'Other', kind: TranslatorKind.gemini, model: 'g')
+              .toJson()
+        ],
+        'active': 'p9',
+      });
+      expect(here.providers.map((p) => p.id), ['here-1', 'p9']);
+      expect(here.activeProvider?.id, 'here-1');
+    });
+
+    test('keyless copies left by older imports are merged on load', () {
+      var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode({
+        'providers': [
+          claude.copyWith(key: 'secret-here').toJson(),
+          claude.withId('p2').copyWith(key: '').toJson(),
+        ],
+        'active': 'p2',
+      }));
+      var loaded = TranslationSettings(file);
+      expect(loaded.providers.map((p) => p.id), ['p1']);
+      expect(loaded.activeProvider?.key, 'secret-here');
+    });
+  });
+
   test('a page translated on both sides keeps the newer translation', () async {
     var store2 = TranslationStore('${root.path}/b.db')
       ..put('page-1', StoredPage(1, 1, const []))

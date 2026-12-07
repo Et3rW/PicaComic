@@ -649,7 +649,7 @@ class ComicReadingPage extends StatelessWidget {
         : "${task.title}${task.chapter == null ? "" : " ${task.chapter}"}: ";
     if (batch.stopReason != null) {
       showToast(
-          message: "$name${"翻译连续失败, 已停止".tl}: ${batch.stopReason}");
+          message: "$name${PageTranslationService.isKeyRejected(batch.stopReason) ? "API key无效或为空, 请到翻译设置里检查".tl : "翻译连续失败, 已停止".tl}: ${batch.stopReason}");
     } else if (batch.failed > 0) {
       showToast(
           message:

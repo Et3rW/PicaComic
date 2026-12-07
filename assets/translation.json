@@ -1,5 +1,6 @@
 {
   "zh_TW": {
+    "API key无效或为空, 请到翻译设置里检查": "API key無效或為空, 請到翻譯設定裡檢查",
     "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据": "目標目錄裡已有下載記錄, 如需使用其中的下載, 請取消勾選轉移資料",
     "无法访问下载目录": "無法存取下載目錄",
     "暂时使用App数据目录, 原来的下载没有丢失. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录": "暫時使用App資料目錄, 原來的下載沒有遺失. 請檢查儲存權限或記憶卡後重新啟動應用程式, 或點此重新選擇下載目錄",
@@ -740,6 +741,7 @@
     "请勿反馈相关问题": "請勿回饋相關問題"
   },
   "en_US": {
+    "API key无效或为空, 请到翻译设置里检查": "The API key is invalid or empty. Check it in the translation settings",
     "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据": "The target folder already has download records. To use those downloads, uncheck Transfer data",
     "无法访问下载目录": "Download folder unavailable",
     "暂时使用App数据目录, 原来的下载没有丢失. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录": "Using the app data folder for now; your downloads are not lost. Check the storage permission or SD card and restart the app, or tap here to choose the download folder again",

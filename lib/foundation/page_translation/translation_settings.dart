@@ -62,6 +62,7 @@ class TranslationSettings extends ChangeNotifier {
       ];
       _activeId = json['active'] as String?;
       _prompt = json['prompt'] is String ? json['prompt'] as String : '';
+      _dropKeylessCopies();
     } catch (_) {
       // A damaged file is treated as no settings.
     }
@@ -79,6 +80,32 @@ class TranslationSettings extends ChangeNotifier {
         'prompt': _prompt,
       };
 
+  /// Where [provider] is in the list: the entry with its id, or else the same
+  /// service added separately on another device (ids are creation times, so
+  /// they differ between devices).
+  int _indexOf(TranslatorProvider provider) {
+    var index = _providers.indexWhere((p) => p.id == provider.id);
+    if (index >= 0) return index;
+    return _providers.indexWhere((p) => p.sameService(provider));
+  }
+
+  static bool _lacksKey(TranslatorProvider p) =>
+      p.kind != TranslatorKind.google && p.key.trim().isEmpty;
+
+  /// Removes services that are a keyless copy of another entry with a key,
+  /// left behind by imports from before services were matched this way.
+  void _dropKeylessCopies() {
+    _providers.removeWhere((copy) {
+      if (!_lacksKey(copy)) return false;
+      var keyed = _providers
+          .where((p) => p.id != copy.id && !_lacksKey(p) && p.sameService(copy))
+          .firstOrNull;
+      if (keyed == null) return false;
+      if (_activeId == copy.id) _activeId = keyed.id;
+      return true;
+    });
+  }
+
   /// Takes on settings from a backup written by [toJson]. When [importSettings]
   /// is true, target, prompt, active provider, and provider configs are taken
   /// on (with keys only when [importKeys] is also true; a service saved without
@@ -95,6 +122,8 @@ class TranslationSettings extends ChangeNotifier {
         _targetCode = TargetLanguage.of(json['target'] as String).code;
       }
       if (json['prompt'] is String) _prompt = json['prompt'] as String;
+      // Ids of the backup's services that are known here under another id.
+      var localIds = <String, String>{};
       if (json['providers'] is List) {
         for (var item in json['providers'] as List) {
           var provider = TranslatorProvider.fromJson(item);
@@ -102,27 +131,38 @@ class TranslationSettings extends ChangeNotifier {
           if (!importKeys) {
             provider = provider.copyWith(key: '');
           }
-          var index = _providers.indexWhere((p) => p.id == provider!.id);
+          var index = _indexOf(provider);
           if (index < 0) {
             _providers.add(provider);
             continue;
           }
+          var local = _providers[index];
+          localIds[provider.id] = local.id;
           if (provider.key.isEmpty) {
-            provider = provider.copyWith(key: _providers[index].key);
+            provider = provider.copyWith(key: local.key);
           }
-          _providers[index] = provider;
+          _providers[index] = provider.withId(local.id);
         }
       }
       var active = json['active'];
-      if (active is String && _providers.any((p) => p.id == active)) {
-        _activeId = active;
+      if (active is String) {
+        var next = _providers
+            .where((p) => p.id == (localIds[active] ?? active))
+            .firstOrNull;
+        // Never trade a service that has its key for a copy without one.
+        var current = activeProvider;
+        if (next != null &&
+            !(_lacksKey(next) && current != null && !_lacksKey(current))) {
+          _activeId = next.id;
+        }
       }
+      _dropKeylessCopies();
     } else if (importKeys) {
       if (json['providers'] is List) {
         for (var item in json['providers'] as List) {
           var provider = TranslatorProvider.fromJson(item);
           if (provider == null || provider.key.isEmpty) continue;
-          var index = _providers.indexWhere((p) => p.id == provider.id);
+          var index = _indexOf(provider);
           if (index >= 0) {
             _providers[index] = _providers[index].copyWith(key: provider.key);
           }

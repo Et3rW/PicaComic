@@ -80,6 +80,20 @@ class TranslatorProvider {
         model: model ?? this.model,
       );
 
+  /// This entry under another [id].
+  TranslatorProvider withId(String id) => TranslatorProvider(
+      id: id, name: name, kind: kind, url: url, key: key, model: model);
+
+  /// Whether [other] is the same service, as when it was added separately on
+  /// another device: same kind, address and model; names and keys may differ.
+  bool sameService(TranslatorProvider other) =>
+      kind == other.kind &&
+      _normalUrl(url) == _normalUrl(other.url) &&
+      model.trim() == other.model.trim();
+
+  static String _normalUrl(String url) =>
+      url.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,

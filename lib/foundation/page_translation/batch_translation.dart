@@ -11,6 +11,7 @@ class BatchTranslation extends ChangeNotifier {
     required this.translatePage,
     this.parallel = 2,
     this.stopAfterFailures = 3,
+    this.stopsAt,
   });
 
   /// Pages in the order they are translated.
@@ -24,6 +25,10 @@ class BatchTranslation extends ChangeNotifier {
   /// Consecutive failures after which the rest is given up: a wrong key or
   /// an exhausted quota would fail every page the same way.
   final int stopAfterFailures;
+
+  /// Whether a page's error gives up the rest at once, such as a key the
+  /// service turned down.
+  final bool Function(String error)? stopsAt;
 
   final _succeeded = <int>{};
   final _failedPages = <int>{};
@@ -104,7 +109,10 @@ class BatchTranslation extends ChangeNotifier {
           _failuresInARow = 0;
         } else {
           _failedPages.add(page);
-          if (++_failuresInARow >= stopAfterFailures) _stopReason = error;
+          if (++_failuresInARow >= stopAfterFailures ||
+              (stopsAt?.call(error) ?? false)) {
+            _stopReason = error;
+          }
         }
         notifyListeners();
       }
