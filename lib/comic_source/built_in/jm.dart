@@ -229,7 +229,7 @@ final jm = ComicSource.named(
       loadPage: (page) => JmNetwork().getLatest(page),
     ),
   ],
-  idMatcher: RegExp(r"^(\d+|jm\d+)$"),
+  idMatcher: RegExp(r"^(jm)?\d+$", caseSensitive: false),
   searchPageData: SearchPageData.named(
     loadPage: (keyword, page, options) {
       return JmNetwork().searchNew(
@@ -254,7 +254,9 @@ final jm = ComicSource.named(
     ],
   ),
   comicPageBuilder: (context, id, cover) {
-    return JmComicPage(id);
+    // The search box passes "JM123" as typed; the API wants the bare number.
+    return JmComicPage(
+        id.trim().replaceFirst(RegExp('^jm', caseSensitive: false), ''));
   },
 );
 
