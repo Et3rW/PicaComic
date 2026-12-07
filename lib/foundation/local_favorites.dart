@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pica_comic/base.dart';
 import 'package:pica_comic/comic_source/comic_source.dart';
 import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/foundation/history.dart';
 import 'package:pica_comic/foundation/image_manager.dart';
 import 'package:pica_comic/foundation/log.dart';
 import 'package:pica_comic/network/download.dart';
@@ -66,6 +67,37 @@ final class FavoriteType {
     return ComicSource.sources
             .firstWhereOrNull((element) => element.intKey == key) ??
         (throw "Comic Source Not Found");
+  }
+
+  ComicSource? get comicSourceOrNull {
+    if (key >= 0 && key <= 6) {
+      final sourceKey = comicType.name.toLowerCase();
+      return ComicSource.find(sourceKey);
+    }
+    return ComicSource.sources
+        .firstWhereOrNull((element) => element.intKey == key);
+  }
+
+  String get displayName {
+    final found = comicSourceOrNull;
+    if (found != null) {
+      return found.name;
+    }
+    if (key >= 0 && key <= 6) {
+      final sourceKey = comicType.name.toLowerCase();
+      final builtIn = ComicSource.builtIn
+          .firstWhereOrNull((element) => element.key == sourceKey);
+      if (builtIn != null) {
+        return builtIn.name;
+      }
+      return comicType.name;
+    }
+    final builtIn =
+        ComicSource.builtIn.firstWhereOrNull((element) => element.intKey == key);
+    if (builtIn != null) {
+      return builtIn.name;
+    }
+    return "**Unknown**";
   }
 
   String get name {
@@ -301,6 +333,7 @@ class LocalFavoritesManager {
     'comic_marks',
     'mark_labels',
     'comic_mark_labels',
+    'comic_mark_info',
   };
 
   static bool _isSystemTable(String name) {
@@ -310,6 +343,8 @@ class LocalFavoritesManager {
   late Database _db;
   bool _dbOpen = false;
 
+  bool get isInitialized => _dbOpen;
+
   /// Incremented whenever marks or mark labels change.
   final ValueNotifier<int> marksVersion = ValueNotifier<int>(0);
   bool _marksCacheDirty = true;
@@ -317,6 +352,8 @@ class LocalFavoritesManager {
   Map<(String, int), ComicMarks> _cachedComicMarks =
       <(String, int), ComicMarks>{};
   Map<int, int> _cachedLabelCounts = <int, int>{};
+  Map<(String, int), _MarkedComicInfo> _cachedMarkInfo =
+      <(String, int), _MarkedComicInfo>{};
 
   Future<void> init() async {
     if (_dbOpen) {
@@ -530,6 +567,7 @@ class LocalFavoritesManager {
         }
       }
       _mergeMarksFromDb(tmp_db, allTmpTables.toSet());
+      backfillMarkedComicsInfo(save: false);
       LogManager.addLog(LogLevel.info, "LocalFavoritesManager",
           "skipped $skips comics, total ${res.length}");
       tmp_db.dispose();
@@ -1060,5 +1098,6 @@ class LocalFavoritesManager {
       set name = ?, author = ?, cover_path = ?, tags = ?
       where target == ? and type == ?;
     """, [comic.name, comic.author, comic.coverPath, comic.tags.join(","), comic.target, comic.type.key]);
+    refreshMarkInfoIfMarked(comic, save: false);
   }
 }

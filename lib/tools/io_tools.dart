@@ -1158,6 +1158,10 @@ Future<bool> importData([
   if (importHistory) {
     await HistoryManager().tryUpdateDb();
   }
+  if ((importLocalFavorites || importHistory) &&
+      LocalFavoritesManager().isInitialized) {
+    LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
+  }
   return true;
 }
 
