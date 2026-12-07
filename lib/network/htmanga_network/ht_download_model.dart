@@ -1,29 +1,34 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:pica_comic/network/download.dart';
 import 'package:pica_comic/network/htmanga_network/htmanga_main_network.dart';
 import 'package:pica_comic/network/htmanga_network/models.dart';
 import 'package:pica_comic/network/download_model.dart';
-import '../../base.dart';
 import '../../foundation/image_manager.dart';
 import '../../tools/io_tools.dart';
 
 class DownloadedHtComic extends DownloadedItem {
-  DownloadedHtComic(this.comic, this.size);
+  DownloadedHtComic(this.comic, this.size, [List<int>? downloadedChapters])
+      : downloadedChapters = downloadedChapters ??
+            (comic.hasChapters
+                ? List.generate(comic.chapters!.length, (index) => index)
+                : [0]);
 
   HtComicInfo comic;
 
   double? size;
 
+  List<int> downloadedChapters;
+
   @override
   double? get comicSize => size;
 
   @override
-  List<int> get downloadedEps => [0];
+  List<int> get downloadedEps => downloadedChapters;
 
   @override
-  List<String> get eps => ["EP 1"];
+  List<String> get eps =>
+      comic.hasChapters ? comic.chapters!.values.toList() : ["EP 1"];
 
   @override
   String get id => "Ht${comic.id}";
@@ -38,11 +43,25 @@ class DownloadedHtComic extends DownloadedItem {
   DownloadType get type => DownloadType.htmanga;
 
   @override
-  Map<String, dynamic> toJson() => {"comic": comic.toJson(), "size": size};
+  Map<String, dynamic> toJson() => {
+        "comic": comic.toJson(),
+        "size": size,
+        if (comic.hasChapters) "downloadedChapters": downloadedChapters,
+      };
 
   DownloadedHtComic.fromJson(Map<String, dynamic> json)
       : comic = HtComicInfo.fromJson(json["comic"]),
-        size = json["size"];
+        size = json["size"],
+        downloadedChapters = [] {
+    if (json["downloadedChapters"] != null) {
+      downloadedChapters = List<int>.from(json["downloadedChapters"]);
+    } else if (comic.hasChapters) {
+      downloadedChapters =
+          List.generate(comic.chapters!.length, (index) => index);
+    } else {
+      downloadedChapters = [0];
+    }
+  }
 
   @override
   set comicSize(double? value) => size = value;
@@ -54,9 +73,17 @@ class DownloadedHtComic extends DownloadedItem {
 class DownloadingHtComic extends DownloadingItem {
   DownloadingHtComic(
       this.comic, super.whenFinish, super.whenError, super.updateInfo, super.id,
-      {super.type = DownloadType.htmanga});
+      {super.type = DownloadType.htmanga, List<int>? downloadEps})
+      : _downloadEps = downloadEps;
 
   final HtComicInfo comic;
+
+  /// 0-based chapter indices to download for a collection; null for ordinary
+  /// comics or when downloading all chapters.
+  final List<int>? _downloadEps;
+
+  @override
+  bool get haveEps => comic.hasChapters;
 
   String _getCover() {
     var uri = comic.coverPath;
@@ -72,10 +99,43 @@ class DownloadingHtComic extends DownloadingItem {
   @override
   String get title => comic.name;
 
+  Future<void> _getOneEp(int index, Map<int, List<String>> res) async {
+    if (res[index + 1] != null) return;
+    var chAid = comic.chapters!.keys.elementAt(index);
+    int retry = 0;
+    while (retry < 3) {
+      var r = await HtmangaNetwork().getImages(chAid);
+      if (!r.error) {
+        res[index + 1] = r.data;
+        return;
+      }
+      await Future.delayed(const Duration(seconds: 3));
+      retry++;
+    }
+    throw Exception("Failed to get chapter $chAid");
+  }
+
   @override
   Future<Map<int, List<String>>> getLinks() async {
-    var res = await HtmangaNetwork().getImages(comic.id);
-    return {0: res.data};
+    if (!haveEps) {
+      var res = await HtmangaNetwork().getImages(comic.id);
+      return {0: res.data};
+    }
+    var eps = _downloadEps ??
+        List.generate(comic.chapters!.length, (index) => index);
+    var res = <int, List<String>>{};
+    var futures = <Future>[];
+    for (var i in eps) {
+      if (i < 0 || i >= comic.chapters!.length) continue;
+      futures.add(_getOneEp(i, res));
+      await Future.delayed(const Duration(milliseconds: 200));
+      if (futures.length % 5 == 0) {
+        await Future.wait(futures);
+        futures.clear();
+      }
+    }
+    await Future.wait(futures);
+    return res;
   }
 
   @override
@@ -84,8 +144,11 @@ class DownloadingHtComic extends DownloadingItem {
   }
 
   @override
-  Map<String, dynamic> toMap() =>
-      {"comic": comic.toJson(), ...super.toBaseMap()};
+  Map<String, dynamic> toMap() => {
+        "comic": comic.toJson(),
+        if (_downloadEps != null) "_downloadEps": _downloadEps,
+        ...super.toBaseMap(),
+      };
 
   DownloadingHtComic.fromMap(
       Map<String, dynamic> map,
@@ -94,13 +157,34 @@ class DownloadingHtComic extends DownloadingItem {
       DownloadProgressCallbackAsync updateInfo,
       String id)
       : comic = HtComicInfo.fromJson(map["comic"]),
+        _downloadEps = map["_downloadEps"] == null
+            ? null
+            : List<int>.from(map["_downloadEps"]),
         super.fromMap(map, whenFinish, whenError, updateInfo);
 
   @override
   FutureOr<DownloadedItem> toDownloadedItem() async {
+    if (!haveEps) {
+      return DownloadedHtComic(
+        comic,
+        await getFolderSize(Directory(path)),
+      );
+    }
+    var previous = <int>[];
+    if (DownloadManager().isExists(id)) {
+      var existing = await DownloadManager().getComicOrNull(id);
+      if (existing != null) {
+        previous = existing.downloadedEps;
+      }
+    }
+    var eps = _downloadEps ??
+        List.generate(comic.chapters!.length, (index) => index);
+    var downloaded = (eps + previous).toSet().toList();
+    downloaded.sort();
     return DownloadedHtComic(
       comic,
       await getFolderSize(Directory(path)),
+      downloaded,
     );
   }
 }

@@ -147,7 +147,7 @@ void main() {
       expect(int.parse(comic.id), greaterThan(0));
       final candidate = need(await network.getComicInfo(comic.id), 'gallery');
       expect(candidate.name, isNotEmpty);
-      if (candidate.thumbnails.isNotEmpty) {
+      if (!candidate.isCollection && candidate.thumbnails.isNotEmpty) {
         first = comic;
         info = candidate;
         break;
@@ -159,6 +159,32 @@ void main() {
     final images = need(await network.getImages(first!.id), 'image list');
     expect(images, isNotEmpty, reason: 'no images for gallery ${first.id}');
     await expectLoads(ImageManager().getImage(images.first));
+
+    // Also verify a real collection (合集): chapters are parsed and a chapter's
+    // images load via its chapter aid.
+    final collectionList = need(
+        await network.getComicList(
+            '$base/albums-index-tag-${Uri.encodeComponent('合集')}.html', 1),
+        'collection list');
+    expect(collectionList, isNotEmpty, reason: 'no items under 合集 tag');
+    HtComicInfo? collection;
+    for (final comic in collectionList.take(6)) {
+      final candidate =
+          need(await network.getComicInfo(comic.id), 'collection');
+      if (candidate.hasChapters) {
+        collection = candidate;
+        break;
+      }
+    }
+    expect(collection, isNotNull,
+        reason: 'no collection with chapters among the first six under 合集');
+    expect(collection!.thumbnails, isEmpty);
+    final chapterAid = collection.chapters!.keys.first;
+    final chapterImages =
+        need(await network.getImages(chapterAid), 'collection chapter images');
+    expect(chapterImages, isNotEmpty,
+        reason: 'no images for chapter $chapterAid of collection ${collection.id}');
+    await expectLoads(ImageManager().getImage(chapterImages.first));
   });
 
   source('hitomi', () async {

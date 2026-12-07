@@ -195,8 +195,17 @@ class FavoriteImageTile extends StatelessWidget {
         );
       case "htManga":
       case "htmanga":
+        var htEps = otherInfo["htEps"] is Map
+            ? Map<String, String>.from(otherInfo["htEps"])
+            : null;
         App.globalTo(
-          () => ComicReadingPage.htmanga(target, title, initialPage: page),
+          () => ComicReadingPage.htmanga(
+            target,
+            title,
+            eps: htEps,
+            initialEp: htEps != null ? ep : 1,
+            initialPage: page,
+          ),
         );
       case "nhentai":
         App.globalTo(

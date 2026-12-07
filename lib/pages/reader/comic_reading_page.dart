@@ -149,9 +149,11 @@ class ComicReadingPage extends StatelessWidget {
   }
 
   ComicReadingPage.htmanga(String target, String title,
-      {super.key, this.initialPage = 1})
-      : initialEp = 1,
-        readingData = HtReadingData(title, target) {
+      {super.key,
+      this.initialPage = 1,
+      this.initialEp = 1,
+      Map<String, String>? eps})
+      : readingData = HtReadingData(title, target, eps: eps) {
     StateController.put(ComicReadingPageLogic(
         initialEp,
         readingData,

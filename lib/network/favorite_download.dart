@@ -68,7 +68,12 @@ class FavoriteDownloading extends DownloadingItem{
         }
         case 4: {
           var htComic = await HtmangaNetwork().getComicInfo(comic.target);
-          downloadLogic = DownloadingHtComic(htComic.data, onFinish, onError, updateInfo, id);
+          var downloadEps = htComic.data.hasChapters
+              ? List.generate(htComic.data.chapters!.length, (index) => index)
+              : null;
+          downloadLogic = DownloadingHtComic(
+              htComic.data, onFinish, onError, updateInfo, id,
+              downloadEps: downloadEps);
         }
         case 6: {
           var nhComic = await NhentaiNetwork().getComicInfo(comic.target);

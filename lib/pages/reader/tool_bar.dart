@@ -142,6 +142,10 @@ extension ToolBar on ComicReadingPage {
                                     .elementAt(logic.order - 1);
                                 otherInfo["bookId"] = readingData.id;
                               }
+                              if (logic.data.type == ComicType.htManga &&
+                                  readingData.eps != null) {
+                                otherInfo["htEps"] = readingData.eps;
+                              }
                               if (logic.data.type != ComicType.other) {
                                 otherInfo["eps"] =
                                     readingData.eps?.keys.toList() ?? [];

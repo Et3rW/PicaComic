@@ -1,6 +1,8 @@
 import 'package:pica_comic/comic_source/built_in/ht_manga.dart';
+import 'package:pica_comic/components/select_download_eps.dart';
 import 'package:pica_comic/foundation/app.dart';
 import 'package:flutter/material.dart';
+import 'package:pica_comic/foundation/ui_mode.dart';
 import 'package:pica_comic/network/download.dart';
 import 'package:pica_comic/network/htmanga_network/htmanga_main_network.dart';
 import 'package:pica_comic/network/htmanga_network/models.dart';
@@ -46,20 +48,59 @@ class HtComicPage extends BaseComicPage<HtComicInfo> {
   String? get cover => data?.cover ?? comicCover;
 
   @override
-  void download() {
+  void download() async {
     final id = "Ht${data!.id}";
-    if (DownloadManager().isExists(id)) {
-      showToast(message: "已下载".tl);
-      return;
-    }
     for (var i in DownloadManager().downloading) {
       if (i.id == id) {
         showToast(message: "下载中".tl);
         return;
       }
     }
-    DownloadManager().addHtDownload(data!);
-    showToast(message: "已加入下载队列".tl);
+    if (!data!.hasChapters) {
+      if (data!.isCollection) {
+        showToast(message: "暂无章节".tl);
+        return;
+      }
+      if (DownloadManager().isExists(id)) {
+        showToast(message: "已下载".tl);
+        return;
+      }
+      DownloadManager().addHtDownload(data!);
+      showToast(message: "已加入下载队列".tl);
+      return;
+    }
+    var downloaded = <int>[];
+    if (DownloadManager().isExists(id)) {
+      var downloadedComic = await DownloadManager().getComicOrNull(id);
+      if (downloadedComic != null) {
+        downloaded.addAll(downloadedComic.downloadedEps);
+      }
+    }
+    final eps = data!.chapters!.values.toList();
+    if (UiMode.m1(App.globalContext!)) {
+      showModalBottomSheet(
+        context: App.globalContext!,
+        builder: (context) {
+          return SelectDownloadChapter(eps, (selectedEps) {
+            if (selectedEps.isEmpty) return;
+            DownloadManager().addHtDownload(data!, selectedEps);
+            App.globalBack();
+            showToast(message: "已加入下载队列".tl);
+          }, downloaded);
+        },
+      );
+    } else {
+      showSideBar(
+        App.globalContext!,
+        SelectDownloadChapter(eps, (selectedEps) {
+          if (selectedEps.isEmpty) return;
+          DownloadManager().addHtDownload(data!, selectedEps);
+          App.globalBack();
+          showToast(message: "已加入下载队列".tl);
+        }, downloaded),
+        useSurfaceTintColor: true,
+      );
+    }
   }
 
   @override
@@ -75,7 +116,25 @@ class HtComicPage extends BaseComicPage<HtComicInfo> {
   }
 
   @override
-  EpsData? get eps => null;
+  EpsData? get eps {
+    if (data!.hasChapters) {
+      return EpsData(
+        data!.chapters!.values.toList(),
+        (i) async {
+          await History.findOrCreate(data!);
+          App.globalTo(
+            () => ComicReadingPage.htmanga(
+              data!.target,
+              data!.title,
+              eps: data!.chapters,
+              initialEp: i + 1,
+            ),
+          );
+        },
+      );
+    }
+    return null;
+  }
 
   @override
   String? get introduction => data!.description;
@@ -88,11 +147,17 @@ class HtComicPage extends BaseComicPage<HtComicInfo> {
 
   @override
   void read(History? history) async {
+    if (data!.isCollection && !data!.hasChapters) {
+      showToast(message: "暂无章节".tl);
+      return;
+    }
     history = await History.createIfNull(history, data!);
     App.globalTo(
       () => ComicReadingPage.htmanga(
         data!.target,
         data!.title,
+        eps: data!.chapters,
+        initialEp: data!.hasChapters ? history!.ep : 1,
         initialPage: history!.page,
       ),
     );
@@ -115,10 +180,12 @@ class HtComicPage extends BaseComicPage<HtComicInfo> {
       ));
 
   @override
-  ThumbnailsData? get thumbnailsCreator => ThumbnailsData(
-      data!.thumbnails,
-      (page) => HtmangaNetwork().getThumbnails(data!.id, page),
-      (data!.pages / 12).ceil());
+  ThumbnailsData? get thumbnailsCreator => data!.isCollection
+      ? null
+      : ThumbnailsData(
+          data!.thumbnails,
+          (page) => HtmangaNetwork().getThumbnails(data!.id, page),
+          (data!.pages / 12).ceil());
 
   @override
   String? get title => data?.name.removeAllBlank;

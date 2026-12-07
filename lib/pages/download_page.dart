@@ -101,12 +101,14 @@ extension ReadComic on DownloadedItem {
         ),
       );
     } else if (comic.type == DownloadType.htmanga) {
-      var history =
-          await History.findOrCreate((comic as DownloadedHtComic).comic);
+      var htComic = (comic as DownloadedHtComic).comic;
+      var history = await History.findOrCreate(htComic);
       App.globalTo(
         () => ComicReadingPage.htmanga(
-          comic.comic.id,
-          comic.comic.title,
+          htComic.id,
+          htComic.title,
+          eps: htComic.chapters,
+          initialEp: htComic.hasChapters ? (ep ?? history.ep) : 1,
           initialPage: ep == null ? history.page : 0,
         ),
       );

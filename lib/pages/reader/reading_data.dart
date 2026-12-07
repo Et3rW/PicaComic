@@ -295,13 +295,13 @@ class HtReadingData extends ReadingData {
   @override
   final String id;
 
-  HtReadingData(this.title, this.id,);
+  @override
+  final Map<String, String>? eps;
+
+  HtReadingData(this.title, this.id, {this.eps});
 
   @override
-  Map<String, String>? get eps => null;
-
-  @override
-  bool get hasEp => false;
+  bool get hasEp => eps != null && eps!.isNotEmpty;
 
   @override
   String get sourceKey => "htManga";
@@ -314,7 +314,8 @@ class HtReadingData extends ReadingData {
 
   @override
   Future<Res<List<String>>> loadEpNetwork(int ep) {
-    return HtmangaNetwork().getImages(id);
+    var targetId = hasEp ? (eps!.keys.elementAtOrNull(ep - 1) ?? id) : id;
+    return HtmangaNetwork().getImages(targetId);
   }
 
   @override

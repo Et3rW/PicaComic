@@ -763,6 +763,8 @@ class LocalFavoriteTile extends ComicTile {
               () => ComicReadingPage.htmanga(
                 res.data.id,
                 comic.name,
+                eps: res.data.chapters,
+                initialEp: res.data.hasChapters ? history.ep : 1,
                 initialPage: history.page,
               ),
             );
