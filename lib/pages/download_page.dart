@@ -22,6 +22,7 @@ import 'package:pica_comic/tools/io_tools.dart';
 import 'package:pica_comic/foundation/ui_mode.dart';
 import 'package:pica_comic/tools/pdf.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
+import 'package:pica_comic/pages/download_recovery_page.dart';
 import 'package:pica_comic/pages/downloading_page.dart';
 import 'package:pica_comic/pages/ehentai/eh_gallery_page.dart';
 import 'package:pica_comic/pages/hitomi/hitomi_comic_page.dart';
@@ -821,7 +822,30 @@ class DownloadPage extends StatelessWidget {
               logic.update();
             },
           ),
-        )
+        ),
+      if (!logic.selecting && !logic.searchMode)
+        PopupMenuButton<String>(
+          tooltip: "更多".tl,
+          icon: const Icon(Icons.more_vert),
+          onSelected: (value) async {
+            if (value == 'recover') {
+              final recovered = await Navigator.of(context).push<bool>(
+                MaterialPageRoute(
+                  builder: (_) => const DownloadRecoveryPage(),
+                ),
+              );
+              if (recovered == true) {
+                logic.refresh();
+              }
+            }
+          },
+          itemBuilder: (context) => [
+            PopupMenuItem<String>(
+              value: 'recover',
+              child: Text("恢复下载记录".tl),
+            ),
+          ],
+        ),
     ];
   }
 

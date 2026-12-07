@@ -243,6 +243,8 @@ class DownloadManager with _DownloadDb implements Listenable {
     _runInit = false;
     downloading.forEach((e) => e.stop());
     downloading.clear();
+    _downloadedFileName.clear();
+    _DownloadDb._cache.clear();
     _db?.dispose();
     _db = null;
   }
@@ -457,6 +459,59 @@ class DownloadManager with _DownloadDb implements Listenable {
   ///获取封面, 所有漫画源通用
   File getCover(String id) {
     return File("$path/${getDirectory(id)}/cover.jpg");
+  }
+
+  /// Returns directory names currently referenced by downloaded records or
+  /// active download tasks.
+  Set<String> getReferencedDirectories() {
+    final dirs = <String>{};
+    if (_db != null) {
+      final rows = _db!.select('select directory from download');
+      for (final row in rows) {
+        final raw = row['directory'] as String?;
+        if (raw == null || raw.isEmpty) continue;
+        dirs.add(raw);
+        try {
+          dirs.add(_findAccurateDirectory(raw));
+        } catch (_) {
+          // Keep the raw name if sanitization fails.
+        }
+      }
+    }
+    for (final task in downloading) {
+      final dir = task.directory;
+      if (dir != null && dir.isNotEmpty) {
+        dirs.add(dir);
+      }
+    }
+    return dirs;
+  }
+
+  /// Writes a recovered [item] pointing to an existing folder [directory]
+  /// without moving or renaming any files.
+  ///
+  /// Returns `false` if a record with the same [item.id] already exists,
+  /// leaving the existing record untouched.
+  bool addRecoveredDownload(
+    DownloadedItem item,
+    String directory, {
+    DateTime? time,
+  }) {
+    if (isExists(item.id)) {
+      return false;
+    }
+    item.directory = directory;
+    _DownloadDb._cache.remove(item.id);
+    _addToDb(item, directory, time);
+    return true;
+  }
+
+  @override
+  String _findAccurateDirectory(String directory) {
+    if (path != null && Directory("$path/$directory").existsSync()) {
+      return directory;
+    }
+    return sanitizeFileName(directory);
   }
 }
 
