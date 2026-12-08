@@ -796,6 +796,8 @@ class LocalFavoritesManager {
           '${comic.tags.join(',').toParam}', '${comic.coverPath.toParam}', '${comic.time.toParam}', ${minValue(folder) - 1});
       """);
     }
+    // A marked comic found nowhere else gets its name and cover from here.
+    refreshMarkInfoIfMarked(comic, save: false);
     updateUI();
     saveData();
     try {

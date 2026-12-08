@@ -173,7 +173,8 @@ class DownloadingHtComic extends DownloadingItem {
     var previous = <int>[];
     if (DownloadManager().isExists(id)) {
       var existing = await DownloadManager().getComicOrNull(id);
-      if (existing != null) {
+      // A download from before the gallery was a collection has no chapters.
+      if (existing is DownloadedHtComic && existing.comic.hasChapters) {
         previous = existing.downloadedEps;
       }
     }

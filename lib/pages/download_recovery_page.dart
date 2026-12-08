@@ -294,7 +294,9 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
   ComicSource? _lastSearchSource;
   String? _lastSearchKeyword;
   final List<RecoveryCandidate> _searchResults = [];
-  final List<int> _hitomiIdsCache = [];
+  /// Hitomi's results of the current search; a new list for each search, so
+  /// a late answer to an earlier one cannot fill it.
+  List<int> _hitomiIdsCache = [];
 
   @override
   void initState() {
@@ -385,7 +387,7 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
         _maxPage = null;
         _lastSearchSource = source;
         _lastSearchKeyword = keyword;
-        _hitomiIdsCache.clear();
+        _hitomiIdsCache = [];
       }
     });
 
@@ -684,7 +686,7 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
                         _maxPage = null;
                         _lastSearchSource = null;
                         _lastSearchKeyword = null;
-                        _hitomiIdsCache.clear();
+                        _hitomiIdsCache = [];
                       });
                     },
                   ),
@@ -732,7 +734,9 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
                                 onPressed: () => _searchController.clear(),
                               ),
                             ),
-                            onSubmitted: (_) => _performSearch(),
+                            onSubmitted: (_) {
+                              if (!_searching) _performSearch();
+                            },
                           ),
                         ),
                         const SizedBox(width: 8),

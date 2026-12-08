@@ -1,0 +1,97 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pica_comic/base.dart';
+import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/network/download.dart';
+import 'package:pica_comic/network/htmanga_network/ht_download_model.dart';
+import 'package:pica_comic/network/htmanga_network/models.dart';
+import 'package:pica_comic/pages/reader/comic_reading_page.dart';
+import 'package:pica_comic/tools/translations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+// A wnacg gallery read as a collection while its download has no chapter
+// folders (or the other way round) is read online instead of failing.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+
+  setUpAll(() {
+    SharedPreferences.setMockInitialValues({});
+    AppTranslation.translations = {};
+    App.dataPath = Directory.systemTemp.createTempSync('pica_ht_layout').path;
+  });
+
+  tearDownAll(() => Directory(App.dataPath).deleteSync(recursive: true));
+
+  setUp(() async {
+    root = Directory.systemTemp.createTempSync('pica_ht_layout_test');
+    final dir = '${root.path}/download';
+    Directory('$dir/flat').createSync(recursive: true);
+    File('$dir/flat/0.jpg').createSync();
+    Directory('$dir/chaptered/1').createSync(recursive: true);
+    File('$dir/chaptered/1/0.jpg').createSync();
+    // Only the second chapter was downloaded.
+    Directory('$dir/second/2').createSync(recursive: true);
+    File('$dir/second/2/0.jpg').createSync();
+    final db = sqlite3.open('$dir/download.db');
+    db.execute('create table download (id text primary key, title text, '
+        'subtitle text, time int, directory text, size int, json text)');
+    db.execute("insert into download values ('Ht1', 'a', '', 0, 'flat', 0, '{}')");
+    db.execute(
+        "insert into download values ('Ht2', 'b', '', 0, 'chaptered', 0, '{}')");
+    db.execute(
+        "insert into download values ('Ht3', 'c', '', 0, 'second', 0, '{}')");
+    db.dispose();
+    DownloadManager.defaultPathOverride = () async => dir;
+    appdata = Appdata();
+    await DownloadManager().init();
+  });
+
+  tearDown(() {
+    DownloadManager().dispose();
+    DownloadManager.defaultPathOverride = null;
+    root.deleteSync(recursive: true);
+  });
+
+  test('a flat download is not read as chapters', () {
+    final asCollection = HtReadingData('a', '1', eps: {'11': 'ep 1'})
+      ..downloadedEps = [0];
+    expect(asCollection.checkEpDownloaded(1), isFalse);
+    final asGallery = HtReadingData('a', '1');
+    expect(asGallery.checkEpDownloaded(1), isTrue);
+  });
+
+  test('a chaptered download is not read as one gallery', () {
+    final asCollection = HtReadingData('b', '2', eps: {'21': 'ep 1'})
+      ..downloadedEps = [0];
+    expect(asCollection.checkEpDownloaded(1), isTrue);
+    final asGallery = HtReadingData('b', '2');
+    expect(asGallery.checkEpDownloaded(1), isFalse);
+  });
+
+  test('a collection without its first chapter reads the others', () {
+    final data = HtReadingData('c', '3', eps: {'31': 'ep 1', '32': 'ep 2'})
+      ..downloadedEps = [1];
+    expect(data.checkEpDownloaded(2), isTrue);
+    expect(data.checkEpDownloaded(1), isFalse);
+  });
+
+  test('chapters downloaded after a flat download do not claim chapter 1',
+      () async {
+    const flat = HtComicInfo('9', '', 'd', '', 3, {}, '', '', '', 0, []);
+    final dm = DownloadManager();
+    expect(dm.addRecoveredDownload(DownloadedHtComic(flat, 1.0), 'd'), isTrue);
+    Directory('${dm.path}/d').createSync();
+
+    const collection = HtComicInfo('9', '', 'd', '', 3, {}, '', '', '', 0, [],
+        chapters: {'91': 'ep 1', '92': 'ep 2'});
+    final task = DownloadingHtComic(
+        collection, () {}, () {}, () async {}, 'Ht9',
+        downloadEps: [1])
+      ..directory = 'd';
+    final item = await task.toDownloadedItem();
+    expect(item.downloadedEps, [1]);
+  });
+}

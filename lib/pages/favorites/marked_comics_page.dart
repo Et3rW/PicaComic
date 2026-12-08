@@ -10,6 +10,7 @@ import 'package:pica_comic/foundation/image_loader/cached_image.dart';
 import 'package:pica_comic/foundation/local_favorites.dart';
 import 'package:pica_comic/network/download.dart';
 import 'package:pica_comic/network/eh_network/eh_main_network.dart';
+import 'package:pica_comic/network/jm_network/headers.dart';
 import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/pages/favorites/local_favorites.dart';
 import 'package:pica_comic/pages/favorites/local_favorites_marks.dart';
@@ -34,7 +35,10 @@ class _MarkedComicsPageState extends State<MarkedComicsPage> {
   @override
   void initState() {
     super.initState();
-    LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
+    // Comics read or added since the last look may now have a name and
+    // cover; opening this page is rare enough to look again.
+    LocalFavoritesManager()
+        .backfillMarkedComicsInfo(save: false, forceRecheck: true);
     LocalFavoritesManager().marksVersion.addListener(_onMarksChanged);
   }
 
@@ -473,7 +477,8 @@ class MarkedComicTile extends ComicTile {
         filterQuality: FilterQuality.medium,
       );
     }
-    if (item.coverPath.isEmpty) {
+    // A cover from a download that has been deleted cannot be fetched.
+    if (!item.coverPath.startsWith("http")) {
       return Builder(
         builder: (context) => ColoredBox(
           color: Theme.of(context).colorScheme.secondaryContainer,
@@ -494,6 +499,7 @@ class MarkedComicTile extends ComicTile {
           item.type == FavoriteType.hitomi)
         "User-Agent": webUA,
       if (item.type == FavoriteType.hitomi) "Referer": "https://hitomi.la/",
+      if (item.type == FavoriteType.jm) ...getImgHeaders(),
     };
     return AnimatedImage(
       image: CachedImageProvider(

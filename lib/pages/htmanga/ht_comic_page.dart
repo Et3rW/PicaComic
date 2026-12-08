@@ -1,3 +1,4 @@
+import 'package:pica_comic/network/htmanga_network/ht_download_model.dart';
 import 'package:pica_comic/comic_source/built_in/ht_manga.dart';
 import 'package:pica_comic/components/select_download_eps.dart';
 import 'package:pica_comic/foundation/app.dart';
@@ -72,7 +73,9 @@ class HtComicPage extends BaseComicPage<HtComicInfo> {
     var downloaded = <int>[];
     if (DownloadManager().isExists(id)) {
       var downloadedComic = await DownloadManager().getComicOrNull(id);
-      if (downloadedComic != null) {
+      // A download from before the gallery was a collection has no chapters.
+      if (downloadedComic is DownloadedHtComic &&
+          downloadedComic.comic.hasChapters) {
         downloaded.addAll(downloadedComic.downloadedEps);
       }
     }

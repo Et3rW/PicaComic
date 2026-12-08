@@ -26,21 +26,6 @@ import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/io_extensions.dart';
 import 'package:pica_comic/tools/translations.dart';
 
-const _imageExtensions = <String>{
-  'jpg',
-  'jpeg',
-  'png',
-  'webp',
-  'gif',
-  'bmp',
-  'avif',
-  'heic',
-  'heif',
-  'jxl',
-  'tif',
-  'tiff',
-};
-
 const _nonImageExtensions = <String>{
   'db',
   'db-journal',
@@ -292,20 +277,17 @@ String displayNameForSourceKey(String sourceKey, {String? fallback}) {
   return fallback ?? sourceKey;
 }
 
+/// A page as the reader finds it: named by its index from 0, as in
+/// `0.jpg`, `1.webp`. Other images (`001.jpg`, `page1.png`) cannot be read
+/// from a download, so a folder of them is not offered for recovery.
 bool _isImageFile(File file) {
-  final name = file.name;
+  final name = file.name.toLowerCase();
   if (name.isEmpty || name.startsWith('.')) return false;
-  final lower = name.toLowerCase();
-  final dot = lower.lastIndexOf('.');
-  final stem = dot == -1 ? lower : lower.substring(0, dot);
-  if (stem == 'cover') return false;
-  if (dot != -1) {
-    final ext = lower.substring(dot + 1);
-    if (_imageExtensions.contains(ext)) return true;
-    if (_nonImageExtensions.contains(ext)) return false;
-    return stem.isNotEmpty && RegExp(r'^\d+$').hasMatch(stem);
-  }
-  return RegExp(r'^\d+$').hasMatch(lower);
+  final dot = name.indexOf('.');
+  final stem = dot == -1 ? name : name.substring(0, dot);
+  if (!RegExp(r'^(0|[1-9]\d*)$').hasMatch(stem)) return false;
+  final ext = dot == -1 ? '' : name.substring(name.lastIndexOf('.') + 1);
+  return !_nonImageExtensions.contains(ext);
 }
 
 int _compareImageFiles(File a, File b) {
@@ -592,8 +574,12 @@ String? _validateChapterLayout(
     return "文件夹没有章节子目录，但所选漫画按章节存储，结构不匹配".tl;
   }
   if (comicHasChapters) {
-    final validEps = _resolveDownloadedEps(folder.chapterNumbers, totalEps);
-    if (validEps.isEmpty) {
+    // Chapters outside the comic would be hidden by the record, and deleted
+    // with it later.
+    final outside = folder.chapterNumbers
+        .where((n) => n < 1 || n > totalEps)
+        .toList();
+    if (outside.isNotEmpty || folder.chapterNumbers.isEmpty) {
       return "文件夹中的章节编号超出所选漫画的章节范围".tl;
     }
   }

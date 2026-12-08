@@ -476,7 +476,7 @@ void main() {
       );
     });
 
-    test('maps chapter subfolders to 0-based downloadedEps and drops out-of-range',
+    test('maps chapter subfolders to 0-based downloadedEps and refuses out-of-range',
         () async {
       final customSource = ComicSource.named(
         name: 'Chapter Custom',
@@ -501,11 +501,15 @@ void main() {
       );
       ComicSource.sources.add(customSource);
 
-      // Folder has chapters 1, 3 (missing 2) and an out-of-range chapter 99.
+      // Folder has chapters 1, 3 (missing 2).
       _writeBytes('$downloadDir/PartialChapters/cover.jpg', [1]);
       _writeBytes('$downloadDir/PartialChapters/1/0.jpg', [10]);
       _writeBytes('$downloadDir/PartialChapters/3/0.jpg', [30]);
-      _writeBytes('$downloadDir/PartialChapters/99/0.jpg', [99]);
+
+      // Folder with a chapter the comic does not have, which the record
+      // would hide and a later delete would remove.
+      _writeBytes('$downloadDir/ExtraChapter/1/0.jpg', [10]);
+      _writeBytes('$downloadDir/ExtraChapter/99/0.jpg', [99]);
 
       // Folder whose only chapter subfolder is out of range must be rejected.
       _writeBytes('$downloadDir/OutOfRangeOnly/5/0.jpg', [50]);
@@ -516,6 +520,8 @@ void main() {
           scanned.firstWhere((f) => f.directoryName == 'PartialChapters');
       final outOnly =
           scanned.firstWhere((f) => f.directoryName == 'OutOfRangeOnly');
+      final extra =
+          scanned.firstWhere((f) => f.directoryName == 'ExtraChapter');
 
       final ok = await service.recoverFolder(
         partial,
@@ -547,6 +553,37 @@ void main() {
         await DownloadManager().getComicOrNull('test_custom_ch-ch-2'),
         isNull,
       );
+
+      final extraRes = await service.recoverFolder(
+        extra,
+        const RecoveryCandidate(
+          sourceKey: 'test_custom_ch',
+          sourceName: 'Chapter Custom',
+          target: 'ch-3',
+          title: 'Three Chapter Comic',
+          origin: RecoveryCandidateOrigin.search,
+        ),
+      );
+      expect(extraRes.status, RecoveryStatus.failed);
+      expect(
+        await DownloadManager().getComicOrNull('test_custom_ch-ch-3'),
+        isNull,
+      );
+    });
+
+    test('folders whose images the reader cannot find are not offered',
+        () async {
+      _writeBytes('$downloadDir/Padded/001.jpg', [1]);
+      _writeBytes('$downloadDir/Padded/002.jpg', [2]);
+      _writeBytes('$downloadDir/Named/page1.png', [1]);
+      _writeBytes('$downloadDir/Ours/0.jpg', [1]);
+      _writeBytes('$downloadDir/Ours/1.webp', [2]);
+
+      final names = DownloadRecoveryService()
+          .scan(candidatePool: const [])
+          .map((f) => f.directoryName)
+          .toList();
+      expect(names, ['Ours']);
     });
 
     test('copies first image to cover.jpg when missing without touching originals and rejects empty folders',

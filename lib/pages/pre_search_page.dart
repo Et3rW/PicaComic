@@ -200,7 +200,8 @@ class PreSearchPage extends StatelessWidget {
     if (canHandle(controller.text)) {
       suggestions.add(Pair("**URL**", TranslationType.other));
     } else {
-      var text = controller.text;
+      // An id is often pasted with spaces around it.
+      var text = controller.text.trim();
 
       for (var comicSource in ComicSource.sources) {
         if (comicSource.idMatcher?.hasMatch(text) ?? false) {
@@ -449,7 +450,7 @@ class PreSearchPage extends StatelessWidget {
                   context.to(
                     () => ComicPage(
                       sourceKey: key,
-                      id: controller.text,
+                      id: controller.text.trim(),
                     ),
                   );
                 },

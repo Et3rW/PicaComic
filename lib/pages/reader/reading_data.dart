@@ -312,6 +312,29 @@ class HtReadingData extends ReadingData {
   @override
   String get downloadId => "Ht$id";
 
+  /// Whether the download is laid out as this reading expects. A gallery
+  /// downloaded before it was shown as a collection has no chapter folders,
+  /// and is then read online rather than failing.
+  final _layoutMatches = <int, bool>{};
+
+  @override
+  bool checkEpDownloaded(int ep) {
+    if (!super.checkEpDownloaded(ep)) return false;
+    return _layoutMatches[ep] ??= () {
+      try {
+        var dm = DownloadManager();
+        var base = "${dm.path}/${dm.getDirectory(downloadId)}";
+        if (hasEp) return Directory("$base/$ep").existsSync();
+        return Directory(base)
+            .listSync()
+            .every((e) =>
+                e is! Directory || int.tryParse(e.uri.pathSegments.where((s) => s.isNotEmpty).last) == null);
+      } catch (_) {
+        return false;
+      }
+    }();
+  }
+
   @override
   Future<Res<List<String>>> loadEpNetwork(int ep) {
     var targetId = hasEp ? (eps!.keys.elementAtOrNull(ep - 1) ?? id) : id;

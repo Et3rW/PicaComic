@@ -146,6 +146,9 @@ class DownloadManager with _DownloadDb implements Listenable {
   ///
   /// The caller has already stored [newPath] in the settings.
   Future<String> updatePath(String newPath, {bool transform = true}) async {
+    if (newPath != "" && !_readable(newPath)) {
+      return "无法访问该目录, 请检查存储权限".tl;
+    }
     if (transform) {
       var source = Directory(path!);
       var destination =
@@ -223,15 +226,31 @@ class DownloadManager with _DownloadDb implements Listenable {
   static bool _samePath(Directory a, Directory b) =>
       _canonical(a) == _canonical(b);
 
+  @visibleForTesting
+  static bool isInsideForTest(Directory dir, Directory parent) =>
+      _isInside(dir, parent);
+
   static bool _isInside(Directory dir, Directory parent) {
-    // A directory that does not exist yet may still lie under a link.
-    var d = _canonical(dir);
-    var p = _canonical(parent);
-    if (!dir.existsSync() && dir.parent.existsSync()) {
-      d = "${_canonical(dir.parent)}/${dir.uri.pathSegments.where((e) => e.isNotEmpty).last}";
-      if (Platform.isWindows || Platform.isMacOS) d = d.toLowerCase();
+    // Spell the path out without "." and "..".
+    var parts = <String>[];
+    for (var part in dir.absolute.path.split(RegExp(r'[\\/]'))) {
+      if (part == '..') {
+        if (parts.length > 1) parts.removeLast();
+      } else if (part != '.' && (part.isNotEmpty || parts.isEmpty)) {
+        parts.add(part);
+      }
     }
-    return d.startsWith('$p/');
+    // A directory that does not exist yet may still lie under a link:
+    // resolve its nearest existing ancestor and add the rest.
+    var rest = <String>[];
+    while (parts.length > 1 &&
+        !Directory(parts.length == 1 ? '/' : parts.join('/')).existsSync()) {
+      rest.insert(0, parts.removeLast());
+    }
+    var base = parts.length == 1 ? '${parts.first}/' : parts.join('/');
+    var path = [_canonical(Directory(base)), ...rest].join('/');
+    if (Platform.isWindows || Platform.isMacOS) path = path.toLowerCase();
+    return path.startsWith('${_canonical(parent)}/');
   }
 
   /// Whether the download database at [dbPath] holds any comic. A file that
@@ -487,7 +506,8 @@ class DownloadManager with _DownloadDb implements Listenable {
     int count = 0;
     await for (var entity in directory.list()) {
       if (entity is! File) continue;
-      if (RegExp(r"^\d+$").hasMatch(entity.name.replaceFirst(RegExp(r"\..+"), ""))) {
+      if (RegExp(r"^(0|[1-9]\d*)$")
+          .hasMatch(entity.name.replaceFirst(RegExp(r"\..+"), ""))) {
         count++;
       }
     }

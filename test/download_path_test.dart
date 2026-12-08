@@ -141,11 +141,39 @@ void main() {
     expect(DownloadManager().isExists('jm1'), isTrue);
 
     final target = '${root.path}/moved';
+    Directory(target).createSync();
     // The settings page stores the new path before moving.
     appdata.settings[22] = target;
     expect(await DownloadManager().updatePath(target), 'ok');
     expect(DownloadManager().path, target);
     expect(DownloadManager().isExists('jm1'), isTrue);
     expect(File('$appDir/download.db').existsSync(), isFalse);
+  });
+
+  test('a folder that cannot be read is refused, moved or not', () async {
+    await DownloadManager().init();
+    final missing = '${root.path}/missing';
+    expect(await DownloadManager().updatePath(missing, transform: false),
+        isNot('ok'));
+    expect(await DownloadManager().updatePath(missing), isNot('ok'));
+    expect(DownloadManager().path, appDir);
+  });
+
+  test('a new folder several levels under a link into the current one is '
+      'refused', () async {
+    await DownloadManager().init();
+    File('$appDir/comic/001.jpg').createSync(recursive: true);
+    final link = Link('${root.path}/link')..createSync(appDir);
+    final other = Directory('${root.path}/other')..createSync();
+
+    final current = Directory(appDir);
+    for (final p in ['${link.path}/a/b', '${other.path}/../link/a/b']) {
+      expect(DownloadManager.isInsideForTest(Directory(p), current), isTrue,
+          reason: p);
+    }
+    expect(
+        DownloadManager.isInsideForTest(
+            Directory('${link.path}/../other/a'), current),
+        isFalse);
   });
 }

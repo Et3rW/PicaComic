@@ -895,6 +895,21 @@ void main() {
   });
 
   group('Backfill old marks from favorites, history, and detail page', () {
+    test('a marked comic found nowhere gets its info once it is favorited',
+        () async {
+      final manager = LocalFavoritesManager();
+      manager.setReadingState('late_1', FavoriteType.nhentai,
+          ReadingState.reading);
+      manager.backfillMarkedComicsInfo(save: false);
+      expect(manager.getMarkedComic('late_1', FavoriteType.nhentai)!.name,
+          isEmpty);
+
+      manager.createFolder('Later');
+      manager.addComic('Later', _comic('late_1', 'Found Later'));
+      expect(manager.getMarkedComic('late_1', FavoriteType.nhentai)!.name,
+          'Found Later');
+    });
+
     test(
         'backfills from local favorites and history (including nhentai 5->6 and hitomi link->id) and preserves fallback for unfound marks',
         () async {
