@@ -342,7 +342,7 @@ class HtmangaNetwork {
               var page = parse(pageRes.data);
               var pageOrder = orderOf(page);
               if (pageOrder != null && order != null && pageOrder != order) {
-                return Res(null, errorMessage: "章节顺序不一致, 请重试");
+                return Res(null, errorMessage: "章节顺序不一致, 请重试".tl);
               }
               chapters.addAll(_parseCollectionChapters(page));
             }

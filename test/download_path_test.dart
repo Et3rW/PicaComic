@@ -176,4 +176,26 @@ void main() {
             Directory('${link.path}/../other/a'), current),
         isFalse);
   });
+
+  test('a move that fails halfway can be tried again', () async {
+    Directory(appDir).createSync(recursive: true);
+    writeDownloadDb(appDir);
+    await DownloadManager().init();
+    File('$appDir/a/001.jpg').createSync(recursive: true);
+    final target = Directory('${root.path}/half')..createSync();
+    // A file where the comic folder should go makes the copy fail.
+    final blocker = File('${target.path}/a')..createSync();
+    appdata.settings[22] = target.path;
+
+    expect(await DownloadManager().updatePath(target.path), isNot('ok'));
+    expect(File('${target.path}/download.db').existsSync(), isFalse);
+    expect(DownloadManager().path, appDir);
+    expect(DownloadManager().isExists('jm1'), isTrue);
+
+    blocker.deleteSync();
+    expect(await DownloadManager().updatePath(target.path), 'ok');
+    expect(DownloadManager().path, target.path);
+    expect(DownloadManager().isExists('jm1'), isTrue);
+    expect(File('${target.path}/a/001.jpg').existsSync(), isTrue);
+  });
 }

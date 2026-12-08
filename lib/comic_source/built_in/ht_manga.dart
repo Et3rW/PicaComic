@@ -1,3 +1,4 @@
+import 'package:pica_comic/tools/translations.dart';
 import 'package:flutter/widgets.dart';
 import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
@@ -242,6 +243,8 @@ class _HtComicTile extends ComicTile {
         dialog.close();
         if (res.error) {
           showToast(message: res.errorMessage ?? "Error");
+        } else if (res.data.isCollection && !res.data.hasChapters) {
+          showToast(message: "暂无章节".tl);
         } else {
           var history = await History.findOrCreate(res.data);
           App.globalTo(

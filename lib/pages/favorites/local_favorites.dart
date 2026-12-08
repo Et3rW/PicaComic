@@ -757,6 +757,8 @@ class LocalFavoriteTile extends ComicTile {
           controller.close();
           if (res.error) {
             showToast(message: res.errorMessage ?? "Error");
+          } else if (res.data.isCollection && !res.data.hasChapters) {
+            showToast(message: "暂无章节".tl);
           } else {
             var history = await History.findOrCreate(res.data);
             App.globalTo(

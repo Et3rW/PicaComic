@@ -233,19 +233,21 @@ Future<void> eraseCache() async {
   return CacheManager().clear();
 }
 
-Future<void> copyDirectory(Directory source, Directory destination) async {
+/// Copies the contents of [source] into [destination]; names in [skip] are
+/// left out at the top level.
+Future<void> copyDirectory(Directory source, Directory destination,
+    {Set<String> skip = const {}}) async {
   try {
     List<FileSystemEntity> contents = source.listSync();
     for (FileSystemEntity content in contents) {
-      String newPath = destination.path +
-          Platform.pathSeparator +
-          content.path.split(Platform.pathSeparator).last;
+      if (skip.contains(content.name)) continue;
+      String newPath = destination.path + Platform.pathSeparator + content.name;
 
       if (content is File) {
         content.copySync(newPath);
       } else if (content is Directory) {
         Directory newDirectory = Directory(newPath);
-        newDirectory.createSync();
+        newDirectory.createSync(recursive: true);
         await copyDirectory(content.absolute, newDirectory.absolute);
       }
     }

@@ -525,7 +525,13 @@ List<UnlinkedDownloadFolder> scanUnlinkedFolders({
     }
     chapterNumbers.sort();
 
-    final sizeMB = entity.getMBSizeSync();
+    double sizeMB;
+    try {
+      sizeMB = entity.getMBSizeSync();
+    } catch (_) {
+      // One unreadable entry inside must not stop the whole scan.
+      sizeMB = 0;
+    }
     final candidates = findMatchingCandidates(dirName, pool);
 
     found.add(

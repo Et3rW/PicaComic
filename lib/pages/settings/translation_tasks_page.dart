@@ -135,7 +135,7 @@ class _TaskTile extends StatelessWidget {
       var reason = PageTranslationService.isKeyRejected(batch.stopReason)
           ? 'API key无效或为空, 请到翻译设置里检查'.tl
           : '翻译连续失败, 已停止'.tl;
-      state = '$reason: ${batch.stopReason}';
+      state = '$reason: ${PageTranslationService.shownReason(batch.stopReason)}';
     } else {
       state = '已完成'.tl;
     }

@@ -211,6 +211,10 @@ class PageTranslationService extends ChangeNotifier {
   static bool isKeyRejected(String? message) =>
       message?.startsWith(keyRejected) ?? false;
 
+  /// [message] as shown to the user, without the marker above.
+  static String? shownReason(String? message) =>
+      isKeyRejected(message) ? message!.substring(keyRejected.length) : message;
+
   /// Loads a page from [source] and translates it without showing it, so it
   /// is ready when the reader gets there. Returns null when the page is done
   /// or has nothing to translate, otherwise why it failed.

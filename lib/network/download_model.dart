@@ -182,12 +182,15 @@ abstract class DownloadingItem with _TransferSpeedMixin {
     }
     if (_downloading["$ep$index"] == null ||
         _downloading["$ep$index"]!.error != null) {
+      var key = _runtimeKey;
       _downloading["$ep$index"] = _ImageDownloadWrapper(
         downloadImage(link),
         downloadTo,
         basename,
         onData,
         () {
+          // Paused meanwhile: start nothing new and leave the queue file.
+          if (key != _runtimeKey) return;
           updateInfo?.call();
           _scheduleTasks(ep, this.index);
         },
@@ -224,7 +227,9 @@ abstract class DownloadingItem with _TransferSpeedMixin {
 
       // get image links and cover
       links ??= await getLinks();
+      if (_runtimeKey != currentKey) return;
       await downloadCover();
+      if (_runtimeKey != currentKey) return;
       runRecorder();
 
       // download images
@@ -470,6 +475,7 @@ class _ImageDownloadWrapper {
         last = progress.currentBytes;
         if (progress.finished) {
           var data = progress.data ?? await progress.getFile().readAsBytes();
+          if (_canceled) break;
           if (data.isNotEmpty){
             var type = detectFileType(data);
             var file = File("$path/$fileBaseName${type.ext}");

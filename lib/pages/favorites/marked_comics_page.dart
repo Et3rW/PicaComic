@@ -12,7 +12,6 @@ import 'package:pica_comic/network/download.dart';
 import 'package:pica_comic/network/eh_network/eh_main_network.dart';
 import 'package:pica_comic/network/jm_network/headers.dart';
 import 'package:pica_comic/pages/comic_page.dart';
-import 'package:pica_comic/pages/favorites/local_favorites.dart';
 import 'package:pica_comic/pages/favorites/local_favorites_marks.dart';
 import 'package:pica_comic/pages/pre_search_page.dart' show PreSearchPage;
 import 'package:pica_comic/tools/time.dart';
@@ -395,10 +394,8 @@ class MarkedComicTile extends ComicTile {
   }
 
   File? _cachedLocalCoverFile() {
-    final cached = LocalFavoriteTile.cache[item.target];
-    if (cached != null && cached.existsSync()) {
-      return cached;
-    }
+    // Not LocalFavoriteTile.cache: it is keyed by id alone, and ids of
+    // different sources collide.
     if (item.coverPath.isEmpty) return null;
     if (item.coverPath.startsWith("file://")) {
       final dm = DownloadManager();
@@ -492,9 +489,10 @@ class MarkedComicTile extends ComicTile {
         ),
       );
     }
-    final sourceKey = item.type.comicSourceOrNull?.key;
+    final sourceKey = thumbnailSourceKey(item.type.comicSourceOrNull?.key);
     final headers = <String, String>{
       if (item.type == FavoriteType.ehentai) "cookie": EhNetwork().cookiesStr,
+      if (item.type == FavoriteType.ehentai) "Referer": EhNetwork().ehBaseUrl,
       if (item.type == FavoriteType.ehentai ||
           item.type == FavoriteType.hitomi)
         "User-Agent": webUA,

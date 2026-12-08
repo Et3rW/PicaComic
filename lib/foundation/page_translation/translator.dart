@@ -93,7 +93,12 @@ class TranslatorProvider {
 
   /// An empty address means the vendor's own, as the requests below do.
   static String _normalUrl(TranslatorKind kind, String url) {
-    url = url.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+    url = url.trim();
+    // Spelled as the requests spell it, e.g. with or without "/v1".
+    if (kind == TranslatorKind.openai && url.isNotEmpty) {
+      url = Translator.openAiBase(url);
+    }
+    url = url.toLowerCase().replaceFirst(RegExp(r'/+$'), '');
     if (url.isNotEmpty) return url;
     return switch (kind) {
       TranslatorKind.anthropic => 'https://api.anthropic.com',

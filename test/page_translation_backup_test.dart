@@ -157,6 +157,31 @@ void main() {
       expect(here.activeProvider?.key, 'secret-here');
     });
 
+    test('an OpenAI-style address matches however it is spelled', () {
+      var here = otherSettings()
+        ..saveProvider(const TranslatorProvider(
+            id: 'here-2',
+            name: 'OpenAI here',
+            kind: TranslatorKind.openai,
+            url: 'https://api.openai.com/v1/chat/completions',
+            key: 'secret-here',
+            model: 'gpt'));
+      here.importJson({
+        'providers': [
+          const TranslatorProvider(
+                  id: 'p7',
+                  name: 'OpenAI there',
+                  kind: TranslatorKind.openai,
+                  url: 'https://api.openai.com',
+                  model: 'gpt')
+              .toJson()
+        ],
+        'active': 'p7',
+      }, importKeys: false);
+      expect(here.providers.map((p) => p.id), ['here-2']);
+      expect(here.activeProvider?.key, 'secret-here');
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({

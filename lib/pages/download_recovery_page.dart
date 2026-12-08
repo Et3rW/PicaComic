@@ -1000,7 +1000,7 @@ class _CandidateCover extends StatelessWidget {
                 image: CachedImageProvider(
                   url,
                   headers: _headersFor(candidate.sourceKey),
-                  sourceKey: candidate.sourceKey,
+                  sourceKey: thumbnailSourceKey(candidate.sourceKey),
                 ),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Icon(

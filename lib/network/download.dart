@@ -168,7 +168,16 @@ class DownloadManager with _DownloadDb implements Listenable {
         _close();
         try {
           await destination.create(recursive: true);
-          await copyDirectory(source, destination);
+          // The records go last: a copy that stops halfway leaves no
+          // database there, so the move can simply be tried again.
+          const records = {"download.db", "newDownload.json"};
+          await copyDirectory(source, destination, skip: records);
+          for (var name in records) {
+            var file = File("${source.path}$pathSep$name");
+            if (file.existsSync()) {
+              file.copySync("${destination.path}$pathSep$name");
+            }
+          }
         } catch (e) {
           // Keep using the old directory, which is still complete.
           _runInit = true;
@@ -354,6 +363,8 @@ class DownloadManager with _DownloadDb implements Listenable {
 
   ///储存当前的下载队列信息, 每完成一张图片的下载调用一次
   Future<void> _saveInfo() async {
+    // While closed the queue is empty in memory but not on disk.
+    if (!_runInit) return;
     notifyListeners();
     var data = <String, dynamic>{};
     data["downloading"] = <Map<String, dynamic>>[];

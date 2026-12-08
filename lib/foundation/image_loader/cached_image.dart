@@ -1,12 +1,23 @@
 import 'dart:async' show Future, StreamController;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../comic_source/comic_source.dart';
 import '../image_manager.dart';
 import 'base_image_provider.dart';
 import 'cached_image.dart' as image_provider;
 
 /// Function which is called after loading the image failed.
 typedef ErrorListener = void Function();
+
+/// The source key to load a cover through, for [CachedImageProvider]: only
+/// a source of the user's, found and enabled. Built-in covers load as plain
+/// images with the headers given, which keeps their own limits (E-Hentai)
+/// and works when the source is turned off.
+String? thumbnailSourceKey(String? key) {
+  if (key == null) return null;
+  if (ComicSource.builtIn.any((s) => s.key == key)) return null;
+  return ComicSource.find(key)?.key;
+}
 
 class CachedImageProvider
     extends BaseImageProvider<image_provider.CachedImageProvider> {
