@@ -113,6 +113,11 @@ class DownloadManager with _DownloadDb implements Listenable {
       }
       path = await defaultPath();
     }
+  }
+
+  /// Creates the download folder if needed; Android's gallery is told to
+  /// leave it alone.
+  Future<void> _prepareFolder() async {
     var dir = Directory(path!);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
@@ -186,9 +191,16 @@ class DownloadManager with _DownloadDb implements Listenable {
         _close();
         // What was there before, so a failed copy takes back only its own.
         var before = <String>{};
+        var queueWasThere = false;
         try {
           if (destination.existsSync()) {
-            before = {for (var e in destination.listSync()) e.name.toLowerCase()};
+            before = {
+              for (var e in destination.listSync())
+                if (e is Directory) e.name.toLowerCase(),
+            };
+            queueWasThere =
+                File("${destination.path}${pathSep}newDownload.json")
+                    .existsSync();
           }
           await destination.create(recursive: true);
           // The records go last, the database renamed into place: a copy
@@ -225,6 +237,10 @@ class DownloadManager with _DownloadDb implements Listenable {
                 if (copy.existsSync()) copy.deleteSync(recursive: true);
               } catch (_) {}
             }
+            // The queue copied before the database failed, which would
+            // be read if the folder is chosen later without moving.
+            var queue = File("${destination.path}${pathSep}newDownload.json");
+            if (!queueWasThere && queue.existsSync()) queue.deleteSync();
           } catch (e) {
             Log.error("IO", "Failed to take back a partial move: $e");
           }
@@ -493,8 +509,25 @@ class DownloadManager with _DownloadDb implements Listenable {
     if (_runInit) return;
     _runInit = true;
     await _getPath();
-    await _getInfo();
-    await _initDb();
+    try {
+      await _prepareFolder();
+      await _getInfo();
+      await _initDb();
+    } catch (e) {
+      // Listed but not writable (a read-only card, permission half gone):
+      // the app folder, with the warning, as when the folder is missing.
+      var fallback = await _defaultPath();
+      if (_samePath(Directory(path!), Directory(fallback))) rethrow;
+      Log.error("IO", "Failed to open the download folder $path: $e");
+      var chosen = appdata.settings[22];
+      _close();
+      _runInit = true;
+      unavailablePath = chosen == "" ? null : chosen;
+      path = fallback;
+      await _prepareFolder();
+      await _getInfo();
+      await _initDb();
+    }
   }
 
   ///储存当前的下载队列信息, 每完成一张图片的下载调用一次

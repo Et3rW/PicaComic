@@ -172,7 +172,11 @@ LoadingDialogController showLoadingDialog(BuildContext context,
       context: context,
       barrierDismissible: barrierDismissible,
       builder: (BuildContext context) {
-        return Dialog(
+        // Neither cancellable nor dismissible: Back does not close it either,
+        // or the page below would show with the work still going.
+        return PopScope(
+          canPop: allowCancel || barrierDismissible,
+          child: Dialog(
           child: Container(
             width: 100,
             padding: const EdgeInsets.all(16.0),
@@ -201,7 +205,7 @@ LoadingDialogController showLoadingDialog(BuildContext context,
               ],
             ),
           ),
-        );
+        ));
       });
 
   var navigator = Navigator.of(context);

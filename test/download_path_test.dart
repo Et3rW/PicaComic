@@ -311,4 +311,16 @@ void main() {
     expect(DownloadManager().isDirectoryReferenced('A'), isTrue);
     expect(DownloadManager().isDirectoryReferenced('b'), isFalse);
   });
+
+  test('a chosen folder that lists but cannot be opened falls back at start',
+      () async {
+    final broken = Directory('${root.path}/readonly')..createSync();
+    File('${broken.path}/download.db').writeAsStringSync('not a database');
+    appdata.settings[22] = broken.path;
+
+    await DownloadManager().init();
+    expect(DownloadManager().path, appDir);
+    expect(DownloadManager().unavailablePath, broken.path);
+    expect(DownloadManager().isExists('jm1'), isFalse);
+  });
 }

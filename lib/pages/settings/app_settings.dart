@@ -185,6 +185,11 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
       } else {
         appdata.settings[22] = oldPath;
         showToast(message: res);
+        // The old folder may have gone too, leaving the app folder in use.
+        StateController.findOrNull<DownloadPageLogic>()?.refresh();
+        if (mounted && DownloadManager().unavailablePath != null) {
+          setState(() => transform = false);
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);

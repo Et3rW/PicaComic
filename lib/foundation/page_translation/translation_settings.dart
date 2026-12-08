@@ -175,7 +175,7 @@ class TranslationSettings extends ChangeNotifier {
       if (json['prompt'] is String) _prompt = json['prompt'] as String;
       // The service in use here before this import: with none, the backup's
       // own choice stands, whatever order its services come in.
-      var current = _activeId == null ? null : activeProvider;
+      var current = activeProvider;
       // Ids of the backup's services that are known here under another id.
       var localIds = <String, String>{};
       var incoming = _providersIn(json);
