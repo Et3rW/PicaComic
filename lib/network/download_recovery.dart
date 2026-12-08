@@ -832,7 +832,7 @@ class DownloadRecoveryService {
         message: "该漫画已在下载记录中，未覆盖".tl,
       );
     }
-    if (_downloadManager.downloading.any((task) => task.id == item.id)) {
+    if (_downloadManager.isBeingDownloaded(item.id)) {
       return RecoveryResult(
         status: RecoveryStatus.failed,
         message: "这本漫画正在下载, 请等下载完成或取消后再恢复".tl,

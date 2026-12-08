@@ -165,7 +165,14 @@ class DownloadManager with _DownloadDb implements Listenable {
     var wasUnavailable = unavailablePath;
     // Cleared once the new folder is in use and remembered.
     Directory? toEmpty;
+    // Takes back what a move copied, when it cannot be completed.
+    void Function()? takeBack;
     if (transform) {
+      // The folder in use is gone (a card taken out while running): there
+      // is nothing to move, and its records cannot be read.
+      if (!_readable(source.path)) {
+        return "当前下载目录无法访问, 无法转移数据, 请取消勾选转移数据".tl;
+      }
       var destination =
           Directory(newPath == "" ? await _defaultPath() : newPath);
       if (_samePath(destination, source)) {
@@ -191,12 +198,34 @@ class DownloadManager with _DownloadDb implements Listenable {
         _close();
         // What was there before, so a failed copy takes back only its own.
         var before = <String>{};
+        var dbWasThere = false;
+        // Take back the folders copied so far, so that trying again does
+        // not find them in the way; never one that was there before.
+        takeBack = () {
+          try {
+            for (var entry in source.listSync()) {
+              if (entry is! Directory) continue;
+              if (before.contains(entry.name.toLowerCase())) continue;
+              var copy =
+                  Directory("${destination.path}$pathSep${entry.name}");
+              try {
+                if (copy.existsSync()) copy.deleteSync(recursive: true);
+              } catch (_) {}
+            }
+            var db = File("${destination.path}${pathSep}download.db");
+            if (!dbWasThere && db.existsSync()) db.deleteSync();
+          } catch (e) {
+            Log.error("IO", "Failed to take back a partial move: $e");
+          }
+        };
         try {
           if (destination.existsSync()) {
             before = {
               for (var e in destination.listSync())
                 if (e is Directory) e.name.toLowerCase(),
             };
+            dbWasThere =
+                File("${destination.path}${pathSep}download.db").existsSync();
           }
           await destination.create(recursive: true);
           // The records go last, the database renamed into place: a copy
@@ -218,22 +247,9 @@ class DownloadManager with _DownloadDb implements Listenable {
             }
           }
         } catch (e) {
-          // Take back the folders copied so far, so that trying again does
-          // not find them in the way; never one that was there before. A
-          // failure here must not keep the old folder from being reopened.
-          try {
-            for (var entry in source.listSync()) {
-              if (entry is! Directory) continue;
-              if (before.contains(entry.name.toLowerCase())) continue;
-              var copy =
-                  Directory("${destination.path}$pathSep${entry.name}");
-              try {
-                if (copy.existsSync()) copy.deleteSync(recursive: true);
-              } catch (_) {}
-            }
-          } catch (e) {
-            Log.error("IO", "Failed to take back a partial move: $e");
-          }
+          // A failure taking back must not keep the old folder from being
+          // reopened.
+          takeBack();
           // Keep using the old directory, which is still complete.
           await _reopen(source, wasUnavailable);
           return e.toString();
@@ -247,12 +263,16 @@ class DownloadManager with _DownloadDb implements Listenable {
       await init();
     } catch (e) {
       Log.error("IO", "Failed to open the download folder $newPath: $e");
+      _close();
+      takeBack?.call();
       await _reopen(source, wasUnavailable);
       return e.toString();
     }
     // init falls back to the app folder when the chosen one cannot be read,
     // which may have happened since the check above.
     if (newPath != "" && unavailablePath != null) {
+      _close();
+      takeBack?.call();
       await _reopen(source, wasUnavailable);
       return "无法访问该目录, 请检查存储权限".tl;
     }
@@ -402,14 +422,19 @@ class DownloadManager with _DownloadDb implements Listenable {
   /// shared storage and SD cards) ignore it too, and refusing a move is
   /// safer than writing into another comic's folder.
   static bool _sharesFolders(Directory source, Directory destination) {
-    if (!destination.existsSync()) return false;
-    var there = {
-      for (var e in destination.listSync())
-        if (e is Directory) e.name.toLowerCase(),
-    };
-    return source
-        .listSync()
-        .any((e) => e is Directory && there.contains(e.name.toLowerCase()));
+    try {
+      if (!destination.existsSync()) return false;
+      var there = {
+        for (var e in destination.listSync())
+          if (e is Directory) e.name.toLowerCase(),
+      };
+      return source
+          .listSync()
+          .any((e) => e is Directory && there.contains(e.name.toLowerCase()));
+    } catch (_) {
+      // Cannot tell: refusing is the safe side.
+      return true;
+    }
   }
 
   /// Whether the download database at [dbPath] holds any comic. A file that
@@ -577,14 +602,23 @@ class DownloadManager with _DownloadDb implements Listenable {
   /// change before it is.
   Future<void>? _finishing;
 
+  /// The task being recorded: out of the queue, not yet in the records.
+  DownloadingItem? _finishingTask;
+
+  /// Whether [id] is queued or being recorded right now.
+  bool isBeingDownloaded(String id) =>
+      _finishingTask?.id == id || downloading.any((task) => task.id == id);
+
   void _onFinish() async {
     var done = Completer<void>();
     _finishing = done.future;
     try {
       var task = downloading.removeFirst();
+      _finishingTask = task;
       _addToDb(await task.toDownloadedItem(), task.directory!);
       await _saveInfo();
     } finally {
+      _finishingTask = null;
       done.complete();
       _finishing = null;
     }
@@ -784,7 +818,10 @@ class DownloadManager with _DownloadDb implements Listenable {
         }
       }
     }
-    for (final task in downloading) {
+    for (final task in [
+      ...downloading,
+      if (_finishingTask != null) _finishingTask!,
+    ]) {
       final dir = task.directory;
       if (dir != null && dir.isNotEmpty) {
         dirs.add(dir);
@@ -813,7 +850,7 @@ class DownloadManager with _DownloadDb implements Listenable {
       return false;
     }
     // Being downloaded: its record, written when done, would replace this.
-    if (downloading.any((task) => task.id == item.id)) {
+    if (isBeingDownloaded(item.id)) {
       return false;
     }
     // Two records on one folder: deleting either would delete the other.
