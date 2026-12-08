@@ -84,7 +84,9 @@ Future<void> init() async {
       HistoryManager().init(),
       AppTranslation.init(),
     ]);
-    LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
+    Future<void>.delayed(Duration.zero, () {
+      LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
+    });
     // nhentai 登录态同步:账号标记与实际会话保持一致(修复"显示已登录却 login required")
     if (NhentaiNetwork().logged) {
       if (nhentai.data['account'] == null) {

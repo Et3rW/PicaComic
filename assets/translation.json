@@ -1,5 +1,9 @@
 {
   "zh_TW": {
+    "文件夹包含章节子目录，但所选漫画没有章节，结构不匹配": "資料夾包含章節子目錄，但所選漫畫沒有章節，結構不相符",
+    "文件夹没有章节子目录，但所选漫画按章节存储，结构不匹配": "資料夾沒有章節子目錄，但所選漫畫按章節儲存，結構不相符",
+    "文件夹中的章节编号超出所选漫画的章节范围": "資料夾中的章節編號超出所選漫畫的章節範圍",
+    "文件夹中没有可用的图片文件": "資料夾中沒有可用的圖片檔案",
     "不能转移到当前下载目录里面的文件夹": "不能轉移到目前下載目錄裡面的資料夾",
     "暂无章节": "暫無章節",
     "恢复下载记录": "恢復下載記錄",
@@ -34,7 +38,7 @@
     "API key无效或为空, 请到翻译设置里检查": "API key無效或為空, 請到翻譯設定裡檢查",
     "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据": "目標目錄裡已有下載記錄, 如需使用其中的下載, 請取消勾選轉移資料",
     "无法访问下载目录": "無法存取下載目錄",
-    "暂时使用App数据目录, 原来的下载没有丢失. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录": "暫時使用App資料目錄, 原來的下載沒有遺失. 請檢查儲存權限或記憶卡後重新啟動應用程式, 或點此重新選擇下載目錄",
+    "暂时使用App数据目录, 原来的下载没有丢失. 这期间的新下载会存在App数据目录, 不会自动并入原来的目录. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录": "暫時使用App資料目錄, 原來的下載沒有遺失. 這段期間的新下載會存在App資料目錄, 不會自動併入原來的目錄. 請檢查儲存權限或記憶卡後重新啟動應用程式, 或點此重新選擇下載目錄",
     "标记": "標記",
     "未看": "未看",
     "在看": "在看",
@@ -782,6 +786,10 @@
     "请勿反馈相关问题": "請勿回饋相關問題"
   },
   "en_US": {
+    "文件夹包含章节子目录，但所选漫画没有章节，结构不匹配": "This folder has chapter subfolders, but the selected comic has no chapters",
+    "文件夹没有章节子目录，但所选漫画按章节存储，结构不匹配": "This folder has no chapter subfolders, but the selected comic is stored by chapter",
+    "文件夹中的章节编号超出所选漫画的章节范围": "The chapter numbers in this folder are outside the selected comic's chapter range",
+    "文件夹中没有可用的图片文件": "No image files found in this folder",
     "不能转移到当前下载目录里面的文件夹": "Cannot transfer into a folder inside the current download folder",
     "暂无章节": "No chapters",
     "恢复下载记录": "Recover Downloads",
@@ -816,7 +824,7 @@
     "API key无效或为空, 请到翻译设置里检查": "The API key is invalid or empty. Check it in the translation settings",
     "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据": "The target folder already has download records. To use those downloads, uncheck Transfer data",
     "无法访问下载目录": "Download folder unavailable",
-    "暂时使用App数据目录, 原来的下载没有丢失. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录": "Using the app data folder for now; your downloads are not lost. Check the storage permission or SD card and restart the app, or tap here to choose the download folder again",
+    "暂时使用App数据目录, 原来的下载没有丢失. 这期间的新下载会存在App数据目录, 不会自动并入原来的目录. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录": "Using the app data folder for now; your downloads are not lost. New downloads made meanwhile stay in the app data folder and are not merged into the original one. Check the storage permission or SD card and restart the app, or tap here to choose the download folder again",
     "标记": "Marks",
     "未看": "Unread",
     "在看": "Reading",

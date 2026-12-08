@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pica_comic/base.dart';
 import 'package:pica_comic/network/htmanga_network/ht_download_model.dart';
@@ -141,6 +142,29 @@ void main() {
         '297547': '第4話 样本章节4',
         '302704': '第5話 样本章节5',
       });
+      expect(http.urls.sublist(before), [
+        'https://www.wnacg.com/photos-index-page-1-aid-410957.html',
+      ]);
+    });
+
+    test('a collection listed newest first is read oldest first', () async {
+      // As served when the cookie asks for descending order.
+      var html = File('test/fixtures/htmanga/collection.html').readAsStringSync();
+      final links = RegExp(r'<a class="tagshow" data-chid=[^\n]*</a>\n')
+          .allMatches(html)
+          .map((m) => m[0]!)
+          .toList();
+      expect(links, hasLength(5));
+      html = html.replaceFirst(links.join(), links.reversed.join());
+      html = html.replaceFirst(
+          RegExp(r'data-order="asc"(?=[^>]*id="sr_pub")'), 'data-order="desc"');
+      http.text('photos-index-page-1-aid-410957', html);
+
+      final before = http.urls.length;
+      final res = await network.getComicInfo('410957');
+      expect(res.errorMessage, isNull);
+      expect(res.data.chapters!.keys,
+          ['158236', '206594', '297489', '297547', '302704']);
       expect(http.urls.sublist(before), [
         'https://www.wnacg.com/photos-index-page-1-aid-410957.html',
       ]);

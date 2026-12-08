@@ -147,6 +147,16 @@ void main() {
       expect(here.activeProvider?.id, 'here-1');
     });
 
+    test('an empty address means the vendor address', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [there.copyWith(url: '', key: '').toJson()],
+        'active': 'p1',
+      }, importKeys: false);
+      expect(here.providers.map((p) => p.id), ['here-1']);
+      expect(here.activeProvider?.key, 'secret-here');
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({

@@ -450,21 +450,310 @@ void main() {
       expect(m2.displayName, 'old_label_only');
       expect(m2.displaySource, 'picacg');
 
-      // Verify comic_mark_info table actually exists in SQLite.
+      // Verify comic_mark_info table does NOT exist and comic_marks has the new info columns.
       final raw = sqlite3.open(dbPath);
       try {
         final tables = raw
             .select("SELECT name FROM sqlite_master WHERE type='table';")
             .map((r) => r['name'] as String)
             .toSet();
-        expect(tables, contains('comic_mark_info'));
+        expect(tables, isNot(contains('comic_mark_info')));
+        expect(
+          tables,
+          containsAll(['comic_marks', 'mark_labels', 'comic_mark_labels']),
+        );
+        final cols = raw
+            .select("PRAGMA table_info(comic_marks);")
+            .map((r) => r['name'] as String)
+            .toSet();
+        expect(
+          cols,
+          containsAll([
+            'target',
+            'type',
+            'state',
+            'name',
+            'author',
+            'cover_path',
+            'source',
+            'updated_at',
+            'info_checked',
+          ]),
+        );
       } finally {
         raw.dispose();
       }
     });
 
     test(
-        'stores and updates comic metadata on mark mutations and cleans up when unmarked',
+        'database written by new version stays compatible with 5.4.0 reader (no extra tables)',
+        () async {
+      final manager = LocalFavoritesManager();
+      manager.close();
+
+      final dbPath = '${App.dataPath}/local_favorite.db';
+      final dbFile = File(dbPath);
+      if (dbFile.existsSync()) {
+        dbFile.deleteSync();
+      }
+
+      // Create a 5.4.0-format database: 5 system tables + 1 favorites folder.
+      final v540 = sqlite3.open(dbPath);
+      v540.execute("""
+        CREATE TABLE folder_sync (
+          folder_name text primary key,
+          time TEXT,
+          key TEXT,
+          sync_data TEXT
+        );
+      """);
+      v540.execute("""
+        CREATE TABLE folder_order (
+          folder_name text primary key,
+          order_value int
+        );
+      """);
+      v540.execute("""
+        CREATE TABLE comic_marks (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          state INT NOT NULL,
+          PRIMARY KEY (target, type)
+        );
+      """);
+      v540.execute("""
+        CREATE TABLE mark_labels (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          display_order INT NOT NULL DEFAULT 0
+        );
+      """);
+      v540.execute("""
+        CREATE TABLE comic_mark_labels (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          label_id INT NOT NULL,
+          PRIMARY KEY (target, type, label_id)
+        );
+      """);
+      v540.execute("""
+        CREATE TABLE "MyFavs" (
+          target text,
+          name TEXT,
+          author TEXT,
+          type int,
+          tags TEXT,
+          cover_path TEXT,
+          time TEXT,
+          display_order int,
+          primary key (target, type)
+        );
+      """);
+      v540.execute("""
+        INSERT INTO "MyFavs"
+        VALUES ('f1', 'Fav Comic', 'Author A', 6, 'tag1,tag2', 'https://example.com/f1.png', '2026-01-01 00:00:00', 0);
+      """);
+      v540.dispose();
+
+      // Open with new version and perform various mark writes (state + label-only).
+      await manager.init();
+      final label = manager.createMarkLabel('精品');
+      final stateComic = _comic('s1', 'Reading Comic', author: 'AuthS');
+      final labelOnlyComic = _comic('l1', 'Label Only Comic', author: 'AuthL');
+      manager.setReadingState(
+        stateComic.target,
+        stateComic.type,
+        ReadingState.reading,
+        comic: stateComic,
+      );
+      manager.addLabelToComic(
+        labelOnlyComic.target,
+        labelOnlyComic.type,
+        label.id,
+        comic: labelOnlyComic,
+      );
+
+      // Simulate 5.4.0 reading the database: only the 5 original system tables are skipped.
+      const v540SystemTables = {
+        'folder_sync',
+        'folder_order',
+        'comic_marks',
+        'mark_labels',
+        'comic_mark_labels',
+      };
+      final raw = sqlite3.open(dbPath);
+      try {
+        final allTables = raw
+            .select("SELECT name FROM sqlite_master WHERE type='table';")
+            .map((r) => r['name'] as String)
+            .toList();
+        final nonSystemTables = allTables
+            .where((t) =>
+                !v540SystemTables.contains(t) && !t.startsWith('sqlite_'))
+            .toList();
+        expect(nonSystemTables, ['MyFavs']);
+
+        // Every non-system table can be read as a favorites folder via FavoriteItem.fromRow.
+        for (final folder in nonSystemTables) {
+          final rows = raw.select('SELECT * FROM "$folder";');
+          final items = rows.map(FavoriteItem.fromRow).toList();
+          expect(items.length, 1);
+          expect(items.first.target, 'f1');
+        }
+
+        // 5.4.0's comic_marks query works and ignores state=0 rows as unread.
+        final stateRows = raw.select('SELECT target, type, state FROM comic_marks;');
+        final v540States = <String, ReadingState>{};
+        for (final row in stateRows) {
+          final st = ReadingState.fromCode(row['state'] as int?);
+          if (st != ReadingState.unread) {
+            v540States[row['target'] as String] = st;
+          }
+        }
+        expect(v540States, {'s1': ReadingState.reading});
+      } finally {
+        raw.dispose();
+      }
+    });
+
+    test('a favorites folder named comic_mark_info is kept as a folder',
+        () async {
+      final manager = LocalFavoritesManager();
+      manager.createFolder('comic_mark_info');
+      manager.close();
+      await manager.init();
+      expect(manager.folderNames, contains('comic_mark_info'));
+      manager.deleteFolder('comic_mark_info');
+    });
+
+    test(
+        'migrates legacy comic_mark_info table into comic_marks and drops comic_mark_info',
+        () async {
+      final manager = LocalFavoritesManager();
+      manager.close();
+
+      final dbPath = '${App.dataPath}/local_favorite.db';
+      final dbFile = File(dbPath);
+      if (dbFile.existsSync()) {
+        dbFile.deleteSync();
+      }
+
+      // Build an intermediate beta database containing comic_mark_info.
+      final betaDb = sqlite3.open(dbPath);
+      betaDb.execute("""
+        CREATE TABLE folder_sync (
+          folder_name text primary key,
+          time TEXT,
+          key TEXT,
+          sync_data TEXT
+        );
+      """);
+      betaDb.execute("""
+        CREATE TABLE folder_order (
+          folder_name text primary key,
+          order_value int
+        );
+      """);
+      betaDb.execute("""
+        CREATE TABLE comic_marks (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          state INT NOT NULL,
+          PRIMARY KEY (target, type)
+        );
+      """);
+      betaDb.execute("""
+        CREATE TABLE mark_labels (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          display_order INT NOT NULL DEFAULT 0
+        );
+      """);
+      betaDb.execute("""
+        CREATE TABLE comic_mark_labels (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          label_id INT NOT NULL,
+          PRIMARY KEY (target, type, label_id)
+        );
+      """);
+      betaDb.execute("""
+        CREATE TABLE comic_mark_info (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          name TEXT NOT NULL DEFAULT '',
+          author TEXT NOT NULL DEFAULT '',
+          cover_path TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT '',
+          updated_at INT NOT NULL DEFAULT 0,
+          PRIMARY KEY (target, type)
+        );
+      """);
+      betaDb.execute(
+          "INSERT INTO mark_labels (id, name, display_order) VALUES (1, '精品', 0);");
+      // 1) Comic with reading state + info.
+      betaDb.execute(
+          "INSERT INTO comic_marks (target, type, state) VALUES ('beta_state', 6, 2);");
+      betaDb.execute("""
+        INSERT INTO comic_mark_info (target, type, name, author, cover_path, source, updated_at)
+        VALUES ('beta_state', 6, 'Beta State Comic', 'Author 1', 'https://example.com/b1.jpg', 'nhentai', 5000);
+      """);
+      // 2) Label-only comic (not in comic_marks, only in comic_mark_labels + comic_mark_info).
+      betaDb.execute(
+          "INSERT INTO comic_mark_labels (target, type, label_id) VALUES ('beta_label', 0, 1);");
+      betaDb.execute("""
+        INSERT INTO comic_mark_info (target, type, name, author, cover_path, source, updated_at)
+        VALUES ('beta_label', 0, 'Beta Label Comic', 'Author 2', 'https://example.com/b2.jpg', 'picacg', 6000);
+      """);
+      // 3) Orphan info row with neither reading state nor labels.
+      betaDb.execute("""
+        INSERT INTO comic_mark_info (target, type, name, author, cover_path, source, updated_at)
+        VALUES ('beta_orphan', 1, 'Orphan', '', '', 'ehentai', 7000);
+      """);
+      betaDb.dispose();
+
+      await manager.init();
+
+      expect(manager.folderNames, isEmpty);
+      expect(manager.markedComicsCount, 2);
+
+      final mState = manager.getMarkedComic('beta_state', FavoriteType.nhentai)!;
+      expect(mState.marks.state, ReadingState.finished);
+      expect(mState.name, 'Beta State Comic');
+      expect(mState.author, 'Author 1');
+      expect(mState.coverPath, 'https://example.com/b1.jpg');
+      expect(mState.updatedAt, 5000);
+
+      final mLabel = manager.getMarkedComic('beta_label', FavoriteType.picacg)!;
+      expect(mLabel.marks.state, ReadingState.unread);
+      expect(mLabel.marks.labels.map((e) => e.name), ['精品']);
+      expect(mLabel.name, 'Beta Label Comic');
+      expect(mLabel.author, 'Author 2');
+      expect(mLabel.coverPath, 'https://example.com/b2.jpg');
+      expect(mLabel.updatedAt, 6000);
+
+      expect(manager.getMarkedComic('beta_orphan', FavoriteType.ehentai), isNull);
+
+      // Verify comic_mark_info table was dropped and orphan was removed from comic_marks.
+      final raw = sqlite3.open(dbPath);
+      try {
+        final tables = raw
+            .select("SELECT name FROM sqlite_master WHERE type='table';")
+            .map((r) => r['name'] as String)
+            .toSet();
+        expect(tables, isNot(contains('comic_mark_info')));
+        final rows = raw.select("SELECT target, state FROM comic_marks ORDER BY target;");
+        expect(
+          rows.map((r) => (r['target'], r['state'])).toList(),
+          [('beta_label', 0), ('beta_state', 2)],
+        );
+      } finally {
+        raw.dispose();
+      }
+    });
+
+    test(
+        'stores and updates comic metadata on comic_marks, keeps state=0 row for label-only comics, and deletes row when all marks removed',
         () {
       final manager = LocalFavoritesManager();
       final c1 = _comic(
@@ -475,6 +764,40 @@ void main() {
         type: FavoriteType.nhentai,
       );
       final label = manager.createMarkLabel('精品');
+
+      // Label-only comic saves info into comic_marks with state = 0.
+      final labelOnly = _comic(
+        'nh_label_only',
+        'Label Only Title',
+        author: 'Bob',
+        coverPath: 'https://example.com/lo.jpg',
+        type: FavoriteType.nhentai,
+      );
+      final t0 = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+      manager.addLabelToComic(
+        labelOnly.target,
+        labelOnly.type,
+        label.id,
+        comic: labelOnly,
+        now: t0,
+      );
+      final mLabelOnly =
+          manager.getMarkedComic(labelOnly.target, labelOnly.type)!;
+      expect(mLabelOnly.marks.state, ReadingState.unread);
+      expect(mLabelOnly.name, 'Label Only Title');
+      expect(mLabelOnly.author, 'Bob');
+      expect(mLabelOnly.coverPath, 'https://example.com/lo.jpg');
+      expect(mLabelOnly.updatedAt, t0.millisecondsSinceEpoch);
+      // state = 0 must NOT appear when filtering by reading or finished.
+      expect(
+        manager.getAllMarkedComics(
+          states: {ReadingState.reading, ReadingState.finished},
+        ),
+        isEmpty,
+      );
+      // Removing the label deletes the state=0 row completely.
+      manager.removeLabelFromComic(labelOnly.target, labelOnly.type, label.id);
+      expect(manager.getMarkedComic(labelOnly.target, labelOnly.type), isNull);
 
       final t1 = DateTime.fromMillisecondsSinceEpoch(1700000001000);
       manager.setReadingState(
@@ -516,7 +839,7 @@ void main() {
       expect(marked.coverPath, 'https://example.com/v2.jpg');
       expect(marked.updatedAt, t2.millisecondsSinceEpoch);
 
-      // Resetting state to unread keeps comic marked because it still has a label.
+      // Resetting state to unread keeps comic_marks row (state=0) with metadata because it still has a label.
       final t3 = DateTime.fromMillisecondsSinceEpoch(1700000003000);
       manager.setReadingState(
         c1.target,
@@ -529,21 +852,34 @@ void main() {
       expect(marked.marks.state, ReadingState.unread);
       expect(marked.marks.hasLabel(label.id), isTrue);
       expect(marked.name, 'Updated Title');
+      expect(marked.author, 'Alice');
       expect(marked.updatedAt, t3.millisecondsSinceEpoch);
 
-      // Removing the last label removes the comic from marked list & comic_mark_info.
+      // Verify row is in comic_marks with state = 0.
+      final rawKeep = sqlite3.open('${App.dataPath}/local_favorite.db');
+      try {
+        final rows = rawKeep.select('SELECT target, state, name FROM comic_marks;');
+        expect(rows.length, 1);
+        expect(rows.first['target'], c1.target);
+        expect(rows.first['state'], 0);
+        expect(rows.first['name'], 'Updated Title');
+      } finally {
+        rawKeep.dispose();
+      }
+
+      // Removing the last label removes the comic from marked list & comic_marks.
       manager.removeLabelFromComic(c1.target, c1.type, label.id);
       expect(manager.getMarkedComic(c1.target, c1.type), isNull);
       expect(manager.getAllMarkedComics(), isEmpty);
 
       final raw = sqlite3.open('${App.dataPath}/local_favorite.db');
       try {
-        expect(raw.select('SELECT * FROM comic_mark_info;'), isEmpty);
+        expect(raw.select('SELECT * FROM comic_marks;'), isEmpty);
       } finally {
         raw.dispose();
       }
 
-      // Deleting a label cleans up comics that only had that label.
+      // Deleting a label cleans up comics that only had that label (state=0 rows).
       final label2 = manager.createMarkLabel('临时');
       manager.addLabelToComics([c1], label2.id, now: t1);
       expect(manager.markedComicsCount, 1);
@@ -551,7 +887,7 @@ void main() {
       expect(manager.markedComicsCount, 0);
       final raw2 = sqlite3.open('${App.dataPath}/local_favorite.db');
       try {
-        expect(raw2.select('SELECT * FROM comic_mark_info;'), isEmpty);
+        expect(raw2.select('SELECT * FROM comic_marks;'), isEmpty);
       } finally {
         raw2.dispose();
       }
@@ -689,6 +1025,112 @@ void main() {
 
       // Calling again with same info returns false (no redundant write).
       expect(manager.refreshMarkInfoIfMarked(ehDetail, save: false), isFalse);
+    });
+
+    test(
+        'backfill marks unfound entries as checked and skips scanning on subsequent calls until forceRecheck or refresh',
+        () async {
+      final manager = LocalFavoritesManager();
+      manager.debugBackfillScanCount = 0;
+
+      final label = manager.createMarkLabel('待查');
+      // Create two marked comics with no metadata (one reading, one label-only).
+      manager.setReadingState('missing_1', FavoriteType.nhentai, ReadingState.reading);
+      manager.addLabelToComic('missing_2', FavoriteType.picacg, label.id);
+
+      var historyReads = 0;
+      Iterable<History> countingHistories() sync* {
+        historyReads++;
+      }
+
+      // 1st call scans once, finds nothing, marks both entries info_checked = 1.
+      expect(
+        manager.backfillMarkedComicsInfo(
+          histories: countingHistories(),
+          save: false,
+        ),
+        0,
+      );
+      expect(manager.debugBackfillScanCount, 1);
+      expect(historyReads, 1);
+
+      // 2nd call skips scanning completely (neither folders nor history are read).
+      expect(
+        manager.backfillMarkedComicsInfo(
+          histories: countingHistories(),
+          save: false,
+        ),
+        0,
+      );
+      expect(manager.debugBackfillScanCount, 1);
+      expect(historyReads, 1);
+
+      // Persisted across restart: init() + backfill still skips scanning.
+      await manager.init();
+      expect(
+        manager.backfillMarkedComicsInfo(
+          histories: countingHistories(),
+          save: false,
+        ),
+        0,
+      );
+      expect(manager.debugBackfillScanCount, 1);
+      expect(historyReads, 1);
+
+      // Now add history for missing_1 and run with forceRecheck (import/merge path).
+      await HistoryManager().addHistory(
+        History(
+          HistoryType.nhentai,
+          DateTime(2026, 2, 1),
+          'Now In History',
+          'Auth',
+          'https://example.com/now.jpg',
+          1,
+          1,
+          'missing_1',
+        ),
+      );
+      expect(
+        manager.backfillMarkedComicsInfo(save: false, forceRecheck: true),
+        1,
+      );
+      expect(manager.debugBackfillScanCount, 2);
+      expect(
+        manager.getMarkedComic('missing_1', FavoriteType.nhentai)!.name,
+        'Now In History',
+      );
+
+      // After forceRecheck, missing_2 is still checked, so normal call skips scanning again.
+      expect(
+        manager.backfillMarkedComicsInfo(
+          histories: countingHistories(),
+          save: false,
+        ),
+        0,
+      );
+      expect(manager.debugBackfillScanCount, 2);
+      expect(historyReads, 1);
+
+      // Partial refreshMarkInfoIfMarked (name without cover) resets info_checked = 0,
+      // allowing the next backfill to try filling the remaining missing cover.
+      final partial = FavoriteItem(
+        target: 'missing_2',
+        name: 'Partial Name',
+        author: '',
+        coverPath: '',
+        type: FavoriteType.picacg,
+        tags: const [],
+      );
+      expect(manager.refreshMarkInfoIfMarked(partial, save: false), isTrue);
+      expect(
+        manager.backfillMarkedComicsInfo(
+          histories: countingHistories(),
+          save: false,
+        ),
+        0,
+      );
+      expect(manager.debugBackfillScanCount, 3);
+      expect(historyReads, 2);
     });
   });
 
@@ -854,14 +1296,14 @@ void main() {
   });
 
   group('Export / import roundtrip & legacy backup import', () {
-    test('export and import roundtrip preserves comic_mark_info metadata and timestamps',
+    test('export and import roundtrip preserves comic_marks metadata without exporting comic_mark_info table',
         () async {
       final manager = LocalFavoritesManager();
       final lGood = manager.createMarkLabel('精品');
       final lShort = manager.createMarkLabel('短篇');
 
-      // Mark a comic that is NOT in any local favorite folder so metadata MUST
-      // come from comic_mark_info in the backup.
+      // Mark two comics NOT in any local favorite folder (one with state+labels, one label-only)
+      // so metadata MUST come from comic_marks in the backup.
       final nonFavComic = _comic(
         'marked_only_1',
         'Standalone Marked Comic',
@@ -869,7 +1311,15 @@ void main() {
         coverPath: 'https://example.com/standalone.png',
         type: FavoriteType.nhentai,
       );
+      final labelOnlyComic = _comic(
+        'marked_label_only_2',
+        'Standalone Label Only',
+        author: 'Label Author',
+        coverPath: 'https://example.com/label_only.png',
+        type: FavoriteType.picacg,
+      );
       final ts = DateTime.fromMillisecondsSinceEpoch(1710000123000);
+      final ts2 = DateTime.fromMillisecondsSinceEpoch(1710000456000);
       manager.setReadingState(
         nonFavComic.target,
         nonFavComic.type,
@@ -891,12 +1341,42 @@ void main() {
         comic: nonFavComic,
         now: ts,
       );
+      manager.addLabelToComic(
+        labelOnlyComic.target,
+        labelOnlyComic.type,
+        lGood.id,
+        comic: labelOnlyComic,
+        now: ts2,
+      );
 
       final backupPath = '${archivesDir.path}/marks_roundtrip.picadata';
       await exportDataToFile(
         backupPath,
         categories: {UserDataCategory.localFavorites},
       );
+
+      // Verify exported local_favorite.db does NOT contain comic_mark_info table.
+      final inspectDbPath = '${tempDir.path}/exported_inspect.db';
+      final reader = const _TestZipBackend().openRead(backupPath);
+      try {
+        final dbEntry = reader
+            .getAllEntries()
+            .firstWhere((e) => e.name == 'local_favorite.db');
+        dbEntry.extractToFile(inspectDbPath);
+      } finally {
+        reader.close();
+      }
+      final exportedRaw = sqlite3.open(inspectDbPath);
+      try {
+        final exportedTables = exportedRaw
+            .select("SELECT name FROM sqlite_master WHERE type='table';")
+            .map((r) => r['name'] as String)
+            .toSet();
+        expect(exportedTables, isNot(contains('comic_mark_info')));
+        expect(exportedTables, contains('comic_marks'));
+      } finally {
+        exportedRaw.dispose();
+      }
 
       // Wipe local database completely and import back.
       await manager.clearAll();
@@ -914,7 +1394,84 @@ void main() {
       expect(restored.updatedAt, ts.millisecondsSinceEpoch);
       expect(restored.marks.state, ReadingState.finished);
       expect(restored.marks.labels.map((e) => e.name), ['精品', '短篇']);
-      expect(manager.folderNames, isNot(contains('comic_mark_info')));
+
+      final restoredLabelOnly =
+          manager.getMarkedComic('marked_label_only_2', FavoriteType.picacg);
+      expect(restoredLabelOnly, isNotNull);
+      expect(restoredLabelOnly!.name, 'Standalone Label Only');
+      expect(restoredLabelOnly.author, 'Label Author');
+      expect(restoredLabelOnly.coverPath, 'https://example.com/label_only.png');
+      expect(restoredLabelOnly.updatedAt, ts2.millisecondsSinceEpoch);
+      expect(restoredLabelOnly.marks.state, ReadingState.unread);
+      expect(restoredLabelOnly.marks.labels.map((e) => e.name), ['精品']);
+      expect(manager.folderNames, isEmpty);
+    });
+
+    test(
+        'imports beta backup containing legacy comic_mark_info table cleanly without creating folder',
+        () async {
+      final srcDbPath = '${tempDir.path}/beta_backup_fav.db';
+      final src = sqlite3.open(srcDbPath);
+      src.execute("""
+        CREATE TABLE comic_marks (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          state INT NOT NULL,
+          PRIMARY KEY (target, type)
+        );
+      """);
+      src.execute("""
+        CREATE TABLE mark_labels (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          display_order INT NOT NULL DEFAULT 0
+        );
+      """);
+      src.execute("""
+        CREATE TABLE comic_mark_labels (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          label_id INT NOT NULL,
+          PRIMARY KEY (target, type, label_id)
+        );
+      """);
+      src.execute("""
+        CREATE TABLE comic_mark_info (
+          target TEXT NOT NULL,
+          type INT NOT NULL,
+          name TEXT NOT NULL DEFAULT '',
+          author TEXT NOT NULL DEFAULT '',
+          cover_path TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT '',
+          updated_at INT NOT NULL DEFAULT 0,
+          PRIMARY KEY (target, type)
+        );
+      """);
+      src.execute(
+          "INSERT INTO mark_labels (id, name, display_order) VALUES (1, '旧测标签', 0);");
+      src.execute(
+          "INSERT INTO comic_mark_labels (target, type, label_id) VALUES ('beta_imp_1', 6, 1);");
+      src.execute("""
+        INSERT INTO comic_mark_info (target, type, name, author, cover_path, source, updated_at)
+        VALUES ('beta_imp_1', 6, 'Beta Imported', 'Beta Author', 'https://example.com/bi.png', 'nhentai', 8888);
+      """);
+      src.dispose();
+
+      final zipPath = '${archivesDir.path}/beta_backup.picadata';
+      _writeZip(zipPath, {'local_favorite.db': File(srcDbPath)});
+
+      final ok = await importData(zipPath, {UserDataCategory.localFavorites});
+      expect(ok, isTrue);
+
+      final manager = LocalFavoritesManager();
+      expect(manager.folderNames, isEmpty);
+      final restored = manager.getMarkedComic('beta_imp_1', FavoriteType.nhentai)!;
+      expect(restored.name, 'Beta Imported');
+      expect(restored.author, 'Beta Author');
+      expect(restored.coverPath, 'https://example.com/bi.png');
+      expect(restored.updatedAt, 8888);
+      expect(restored.marks.state, ReadingState.unread);
+      expect(restored.marks.labels.map((e) => e.name), ['旧测标签']);
     });
 
     test(

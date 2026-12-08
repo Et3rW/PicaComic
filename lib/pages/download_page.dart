@@ -283,7 +283,7 @@ class DownloadPage extends StatelessWidget {
       child: ListTile(
         leading: const Icon(Icons.folder_off_outlined),
         title: Text("无法访问下载目录".tl),
-        subtitle: Text("${"暂时使用App数据目录, 原来的下载没有丢失. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录".tl}\n$path"),
+        subtitle: Text("${"暂时使用App数据目录, 原来的下载没有丢失. 这期间的新下载会存在App数据目录, 不会自动并入原来的目录. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录".tl}\n$path"),
         onTap: setDownloadFolder,
       ),
     );

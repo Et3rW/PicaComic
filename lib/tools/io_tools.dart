@@ -1160,7 +1160,8 @@ Future<bool> importData([
   }
   if ((importLocalFavorites || importHistory) &&
       LocalFavoritesManager().isInitialized) {
-    LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
+    LocalFavoritesManager()
+        .backfillMarkedComicsInfo(save: false, forceRecheck: true);
   }
   return true;
 }

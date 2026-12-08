@@ -38,12 +38,23 @@ class _DownloadRecoveryPageState extends State<DownloadRecoveryPage> {
     setState(() {
       _loading = true;
     });
-    final folders = await _service.scanInBackground();
-    if (!mounted) return;
-    setState(() {
-      _folders = folders;
-      _loading = false;
-    });
+    try {
+      final folders = await _service.scanInBackground();
+      if (!mounted) return;
+      setState(() {
+        _folders = folders;
+      });
+    } catch (e) {
+      if (mounted) {
+        showToast(message: e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
+    }
   }
 
   Future<void> _openFolder(int index) async {
@@ -279,6 +290,9 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
   String? _searchError;
   int _page = 1;
   int? _maxPage;
+  int _searchRequestId = 0;
+  ComicSource? _lastSearchSource;
+  String? _lastSearchKeyword;
   final List<RecoveryCandidate> _searchResults = [];
   final List<int> _hitomiIdsCache = [];
 
@@ -305,76 +319,118 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
 
   bool get _canLoadMore {
     if (_searching || _loadingMore || _searchResults.isEmpty) return false;
+    if (_lastSearchSource == null || _lastSearchKeyword == null) return false;
+    if (_selectedSource?.key != _lastSearchSource?.key) return false;
     if (_maxPage != null && _page >= _maxPage!) return false;
     return true;
   }
 
   Future<void> _performSearch({bool loadMore = false}) async {
-    final source = _selectedSource;
-    if (source == null) return;
-    final keyword = _searchController.text.trim();
-    if (keyword.isEmpty) {
-      showToast(message: "请输入搜索关键词".tl);
-      return;
+    final ComicSource? source;
+    final String keyword;
+    if (loadMore) {
+      if (_searching || _loadingMore) return;
+      source = _lastSearchSource;
+      keyword = _lastSearchKeyword ?? '';
+      if (source == null || keyword.isEmpty) return;
+    } else {
+      source = _selectedSource;
+      if (source == null) return;
+      keyword = _searchController.text.trim();
+      if (keyword.isEmpty) {
+        showToast(message: "请输入搜索关键词".tl);
+        return;
+      }
     }
+
     if (!isRecoverySourceSupported(source.key)) {
+      _searchRequestId++;
       setState(() {
+        _searching = false;
+        _loadingMore = false;
         _hasSearched = true;
         _searchError = "该漫画源暂不支持恢复".tl;
         _searchResults.clear();
+        _lastSearchSource = null;
+        _lastSearchKeyword = null;
       });
       return;
     }
     if (!isRecoverySearchSupported(source)) {
+      _searchRequestId++;
       setState(() {
+        _searching = false;
+        _loadingMore = false;
         _hasSearched = true;
         _searchError = "该漫画源暂不支持搜索".tl;
         _searchResults.clear();
+        _lastSearchSource = null;
+        _lastSearchKeyword = null;
       });
       return;
     }
 
+    final requestId = ++_searchRequestId;
     final nextPage = loadMore ? _page + 1 : 1;
     setState(() {
       if (loadMore) {
         _loadingMore = true;
       } else {
         _searching = true;
+        _loadingMore = false;
         _hasSearched = true;
         _searchError = null;
         _searchResults.clear();
+        _page = 1;
         _maxPage = null;
+        _lastSearchSource = source;
+        _lastSearchKeyword = keyword;
         _hitomiIdsCache.clear();
       }
     });
 
-    final res = await widget.service.searchSource(
-      source,
-      keyword,
-      page: nextPage,
-      hitomiIdsCache: _hitomiIdsCache,
-    );
-    if (!mounted) return;
+    try {
+      final res = await widget.service.searchSource(
+        source,
+        keyword,
+        page: nextPage,
+        hitomiIdsCache: _hitomiIdsCache,
+      );
+      if (!mounted || requestId != _searchRequestId) return;
 
-    setState(() {
-      _searching = false;
-      _loadingMore = false;
-      if (res.error) {
-        if (!loadMore) {
-          _searchError = res.errorMessage ?? "搜索失败".tl;
+      setState(() {
+        _searching = false;
+        _loadingMore = false;
+        if (res.error) {
+          if (!loadMore) {
+            _searchError = res.errorMessage ?? "搜索失败".tl;
+          } else {
+            showToast(message: res.errorMessage ?? "搜索失败".tl);
+          }
         } else {
-          showToast(message: res.errorMessage ?? "搜索失败".tl);
+          _page = nextPage;
+          if (res.subData is int) {
+            _maxPage = res.subData as int;
+          } else if (res.data.isEmpty) {
+            _maxPage = nextPage;
+          }
+          _searchResults.addAll(res.data);
         }
-      } else {
-        _page = nextPage;
-        if (res.subData is int) {
-          _maxPage = res.subData as int;
-        } else if (res.data.isEmpty) {
-          _maxPage = nextPage;
+      });
+    } catch (e) {
+      if (!mounted || requestId != _searchRequestId) return;
+      final message = e.toString();
+      setState(() {
+        _searching = false;
+        _loadingMore = false;
+        if (!loadMore) {
+          _searchError = message;
         }
-        _searchResults.addAll(res.data);
+      });
+      if (loadMore) {
+        showToast(message: message);
       }
-    });
+    }
   }
 
   Future<void> _confirmAndRecover(RecoveryCandidate candidate) async {
@@ -416,9 +472,18 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
       message: "正在获取漫画详情".tl,
     );
 
-    final result = await widget.service.recoverFolder(widget.folder, candidate);
-    if (!canceled) {
-      loading.close();
+    RecoveryResult result;
+    try {
+      result = await widget.service.recoverFolder(widget.folder, candidate);
+    } catch (e) {
+      result = RecoveryResult(
+        status: RecoveryStatus.failed,
+        message: e.toString(),
+      );
+    } finally {
+      if (!canceled) {
+        loading.close();
+      }
     }
     if (!mounted) return;
 
@@ -607,12 +672,18 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
                     onChanged: (key) {
                       if (key == null) return;
                       final next = _sources.firstWhere((s) => s.key == key);
+                      _searchRequestId++;
                       setState(() {
                         _selectedSource = next;
+                        _searching = false;
+                        _loadingMore = false;
                         _searchResults.clear();
                         _searchError = null;
                         _hasSearched = false;
+                        _page = 1;
                         _maxPage = null;
+                        _lastSearchSource = null;
+                        _lastSearchKeyword = null;
                         _hitomiIdsCache.clear();
                       });
                     },

@@ -316,16 +316,12 @@ class HtmangaNetwork {
       var isCollection =
           seriesBar != null || document.querySelector("div.sr_compact") != null;
       if (isCollection) {
-        // Respect ascending order even if the user's cookie has `sr_pref=desc`.
-        if (seriesBar?.attributes["data-order"] == "desc") {
-          var ascRes = await get(
-              "$baseUrl/photos-index-page-1-aid-$id.html?order=asc&mode=list",
-              cache: false);
-          if (!ascRes.error) {
-            document = parse(ascRes.data);
-            seriesBar = document.querySelector("#sr_pub");
-          }
-        }
+        // The cookie `sr_pref` may ask for the newest chapter first. Every
+        // page then comes in that order, so the whole list is turned around
+        // at the end.
+        String? orderOf(dom.Document d) =>
+            d.querySelector("#sr_pub")?.attributes["data-order"];
+        var order = orderOf(document);
         var chapters = _parseCollectionChapters(document);
         var totalPages = _parseCollectionTotalPages(document, seriesBar);
         var pageUrlTemplate = seriesBar?.attributes["data-pageurl"];
@@ -343,9 +339,17 @@ class HtmangaNetwork {
               if (pageRes.error) {
                 return Res(null, errorMessage: pageRes.errorMessage);
               }
-              chapters.addAll(_parseCollectionChapters(parse(pageRes.data)));
+              var page = parse(pageRes.data);
+              var pageOrder = orderOf(page);
+              if (pageOrder != null && order != null && pageOrder != order) {
+                return Res(null, errorMessage: "章节顺序不一致, 请重试");
+              }
+              chapters.addAll(_parseCollectionChapters(page));
             }
           }
+        }
+        if (order == "desc") {
+          chapters = Map.fromEntries(chapters.entries.toList().reversed);
         }
         return Res(HtComicInfo(id, coverPath, name, category, pages, tags,
             description, uploader, avatar, uploadNum, const [],

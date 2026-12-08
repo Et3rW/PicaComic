@@ -202,6 +202,7 @@ class _MarkedComicInfo {
     required this.coverPath,
     required this.source,
     required this.updatedAt,
+    required this.infoChecked,
   });
 
   final String name;
@@ -209,6 +210,7 @@ class _MarkedComicInfo {
   final String coverPath;
   final String source;
   final int updatedAt;
+  final bool infoChecked;
 }
 
 class MarkedComic {
@@ -278,17 +280,122 @@ FavoriteType favoriteTypeFromHistoryType(HistoryType type) {
 
 final _hitomiLinkIdRegex = RegExp(r"\d+(?=\.html)");
 
+/// Whether [table] is the mark info table of earlier test builds rather
+/// than a favorites folder that happens to have its name.
+bool isLegacyMarkInfoTable(Database db, String table) {
+  if (table != 'comic_mark_info') return false;
+  final cols = db
+      .select('PRAGMA table_info("$table");')
+      .map((row) => row["name"] as String)
+      .toSet();
+  return cols.contains('cover_path') &&
+      cols.contains('updated_at') &&
+      !cols.contains('tags');
+}
+
 extension LocalFavoritesMarks on LocalFavoritesManager {
+  static const _comicMarksExtraColumns = <(String, String)>[
+    ('name', "TEXT NOT NULL DEFAULT ''"),
+    ('author', "TEXT NOT NULL DEFAULT ''"),
+    ('cover_path', "TEXT NOT NULL DEFAULT ''"),
+    ('source', "TEXT NOT NULL DEFAULT ''"),
+    ('updated_at', 'INT NOT NULL DEFAULT 0'),
+    ('info_checked', 'INT NOT NULL DEFAULT 0'),
+  ];
+
+  void _ensureComicMarksColumns() {
+    final existingCols = _db
+        .select("PRAGMA table_info(comic_marks);")
+        .map((row) => row["name"] as String)
+        .toSet();
+    for (final (colName, colDef) in _comicMarksExtraColumns) {
+      if (!existingCols.contains(colName)) {
+        _db.execute("ALTER TABLE comic_marks ADD COLUMN $colName $colDef;");
+      }
+    }
+  }
+
+  void _migrateLegacyMarkInfoTable() {
+    _runInTransaction(() {
+      _db.execute("""
+        INSERT INTO comic_marks (
+          target, type, state, name, author, cover_path, source, updated_at, info_checked
+        )
+        SELECT
+          target,
+          type,
+          0,
+          COALESCE(name, ''),
+          COALESCE(author, ''),
+          COALESCE(cover_path, ''),
+          COALESCE(source, ''),
+          COALESCE(updated_at, 0),
+          CASE
+            WHEN COALESCE(name, '') != '' AND COALESCE(cover_path, '') != '' THEN 1
+            ELSE 0
+          END
+        FROM comic_mark_info
+        WHERE target IS NOT NULL AND type IS NOT NULL
+        ON CONFLICT(target, type) DO UPDATE SET
+          name = CASE
+            WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+            WHEN comic_marks.name = '' THEN excluded.name
+            ELSE comic_marks.name
+          END,
+          author = CASE
+            WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.author != '' THEN excluded.author
+            WHEN comic_marks.author = '' THEN excluded.author
+            ELSE comic_marks.author
+          END,
+          cover_path = CASE
+            WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+            WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+            ELSE comic_marks.cover_path
+          END,
+          source = CASE
+            WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.source != '' THEN excluded.source
+            WHEN comic_marks.source = '' THEN excluded.source
+            ELSE comic_marks.source
+          END,
+          updated_at = MAX(comic_marks.updated_at, excluded.updated_at),
+          info_checked = CASE
+            WHEN (CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+              WHEN comic_marks.name = '' THEN excluded.name
+              ELSE comic_marks.name
+            END) != ''
+            AND (CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+              WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+              ELSE comic_marks.cover_path
+            END) != ''
+            THEN 1
+            ELSE comic_marks.info_checked
+          END;
+      """);
+      _cleanupOrphanComicMarks();
+      _db.execute("DROP TABLE comic_mark_info;");
+    });
+  }
+
   void _createMarkTablesIfMissing(List<String> existingTables) {
     if (!existingTables.contains('comic_marks')) {
       _db.execute("""
         CREATE TABLE comic_marks (
           target TEXT NOT NULL,
           type INT NOT NULL,
-          state INT NOT NULL,
+          state INT NOT NULL DEFAULT 0,
+          name TEXT NOT NULL DEFAULT '',
+          author TEXT NOT NULL DEFAULT '',
+          cover_path TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT '',
+          updated_at INT NOT NULL DEFAULT 0,
+          info_checked INT NOT NULL DEFAULT 0,
           PRIMARY KEY (target, type)
         );
       """);
+    } else {
+      _ensureComicMarksColumns();
     }
     if (!existingTables.contains('mark_labels')) {
       _db.execute("""
@@ -309,24 +416,15 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         );
       """);
     }
-    if (!existingTables.contains('comic_mark_info')) {
-      _db.execute("""
-        CREATE TABLE comic_mark_info (
-          target TEXT NOT NULL,
-          type INT NOT NULL,
-          name TEXT NOT NULL DEFAULT '',
-          author TEXT NOT NULL DEFAULT '',
-          cover_path TEXT NOT NULL DEFAULT '',
-          source TEXT NOT NULL DEFAULT '',
-          updated_at INT NOT NULL DEFAULT 0,
-          PRIMARY KEY (target, type)
-        );
-      """);
-    }
     _db.execute("""
       CREATE INDEX IF NOT EXISTS idx_comic_mark_labels_label_id
       ON comic_mark_labels (label_id);
     """);
+    if (existingTables.contains('comic_mark_info') &&
+        isLegacyMarkInfoTable(_db, 'comic_mark_info')) {
+      _migrateLegacyMarkInfoTable();
+      existingTables.remove('comic_mark_info');
+    }
   }
 
   void _invalidateMarksCache({bool notify = true}) {
@@ -361,15 +459,25 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     }
 
     final states = <(String, int), ReadingState>{};
-    final stateRows = _db.select("""
-      SELECT target, type, state
+    final markInfo = <(String, int), _MarkedComicInfo>{};
+    final markRows = _db.select("""
+      SELECT target, type, state, name, author, cover_path, source, updated_at, info_checked
       FROM comic_marks;
     """);
-    for (final row in stateRows) {
+    for (final row in markRows) {
+      final key = (row["target"] as String, row["type"] as int);
       final state = ReadingState.fromCode(row["state"] as int?);
       if (state != ReadingState.unread) {
-        states[(row["target"] as String, row["type"] as int)] = state;
+        states[key] = state;
       }
+      markInfo[key] = _MarkedComicInfo(
+        name: (row["name"] as String?) ?? '',
+        author: (row["author"] as String?) ?? '',
+        coverPath: (row["cover_path"] as String?) ?? '',
+        source: (row["source"] as String?) ?? '',
+        updatedAt: (row["updated_at"] as int?) ?? 0,
+        infoChecked: ((row["info_checked"] as int?) ?? 0) != 0,
+      );
     }
 
     final comicLabelIds = <(String, int), List<int>>{};
@@ -402,22 +510,6 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
       marksByComic[key] = ComicMarks(
         state: states[key] ?? ReadingState.unread,
         labels: comicLabels,
-      );
-    }
-
-    final markInfo = <(String, int), _MarkedComicInfo>{};
-    final infoRows = _db.select("""
-      SELECT target, type, name, author, cover_path, source, updated_at
-      FROM comic_mark_info;
-    """);
-    for (final row in infoRows) {
-      final key = (row["target"] as String, row["type"] as int);
-      markInfo[key] = _MarkedComicInfo(
-        name: (row["name"] as String?) ?? '',
-        author: (row["author"] as String?) ?? '',
-        coverPath: (row["cover_path"] as String?) ?? '',
-        source: (row["source"] as String?) ?? '',
-        updatedAt: (row["updated_at"] as int?) ?? 0,
       );
     }
 
@@ -460,13 +552,15 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     return name == "**Unknown**" ? '' : name;
   }
 
-  bool _hasAnyMarkInDb(String target, int typeKey) {
-    final hasState = _db.select("""
+  bool _hasReadingStateInDb(String target, int typeKey) {
+    return _db.select("""
       SELECT 1 FROM comic_marks
       WHERE target = ? AND type = ? AND state != 0
       LIMIT 1;
     """, [target, typeKey]).isNotEmpty;
-    if (hasState) return true;
+  }
+
+  bool _hasAnyLabelInDb(String target, int typeKey) {
     return _db.select("""
       SELECT 1 FROM comic_mark_labels cml
       INNER JOIN mark_labels ml ON ml.id = cml.label_id
@@ -475,7 +569,51 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     """, [target, typeKey]).isNotEmpty;
   }
 
-  void _upsertMarkInfo(
+  void _upsertComicMarkWithState(
+    String target,
+    FavoriteType type,
+    ReadingState state, {
+    FavoriteItem? comic,
+    int? updatedAt,
+  }) {
+    final name = comic?.name.trim() ?? '';
+    final author = comic?.author.trim() ?? '';
+    final coverPath = comic?.coverPath.trim() ?? '';
+    final source = _sourceNameForType(type);
+    final timestamp = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
+    final infoChecked = name.isNotEmpty && coverPath.isNotEmpty ? 1 : 0;
+    _db.execute("""
+      INSERT INTO comic_marks (
+        target, type, state, name, author, cover_path, source, updated_at, info_checked
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(target, type) DO UPDATE SET
+        state = excluded.state,
+        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_marks.name END,
+        author = CASE WHEN excluded.author != '' THEN excluded.author ELSE comic_marks.author END,
+        cover_path = CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END,
+        source = CASE WHEN excluded.source != '' THEN excluded.source ELSE comic_marks.source END,
+        updated_at = excluded.updated_at,
+        info_checked = CASE
+          WHEN (CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_marks.name END) != ''
+           AND (CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END) != ''
+          THEN 1
+          ELSE comic_marks.info_checked
+        END;
+    """, [
+      target,
+      type.key,
+      state.code,
+      name,
+      author,
+      coverPath,
+      source,
+      timestamp,
+      infoChecked,
+    ]);
+  }
+
+  void _upsertComicMarkInfoKeepingState(
     String target,
     FavoriteType type, {
     FavoriteItem? comic,
@@ -486,41 +624,53 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     final coverPath = comic?.coverPath.trim() ?? '';
     final source = _sourceNameForType(type);
     final timestamp = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
+    final infoChecked = name.isNotEmpty && coverPath.isNotEmpty ? 1 : 0;
     _db.execute("""
-      INSERT INTO comic_mark_info (
-        target, type, name, author, cover_path, source, updated_at
+      INSERT INTO comic_marks (
+        target, type, state, name, author, cover_path, source, updated_at, info_checked
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(target, type) DO UPDATE SET
-        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_mark_info.name END,
-        author = CASE WHEN excluded.author != '' THEN excluded.author ELSE comic_mark_info.author END,
-        cover_path = CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_mark_info.cover_path END,
-        source = CASE WHEN excluded.source != '' THEN excluded.source ELSE comic_mark_info.source END,
-        updated_at = excluded.updated_at;
-    """, [target, type.key, name, author, coverPath, source, timestamp]);
+        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_marks.name END,
+        author = CASE WHEN excluded.author != '' THEN excluded.author ELSE comic_marks.author END,
+        cover_path = CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END,
+        source = CASE WHEN excluded.source != '' THEN excluded.source ELSE comic_marks.source END,
+        updated_at = excluded.updated_at,
+        info_checked = CASE
+          WHEN (CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_marks.name END) != ''
+           AND (CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END) != ''
+          THEN 1
+          ELSE comic_marks.info_checked
+        END;
+    """, [
+      target,
+      type.key,
+      name,
+      author,
+      coverPath,
+      source,
+      timestamp,
+      infoChecked,
+    ]);
   }
 
-  void _deleteMarkInfo(String target, int typeKey) {
+  void _deleteComicMarkRow(String target, int typeKey) {
     _db.execute("""
-      DELETE FROM comic_mark_info
+      DELETE FROM comic_marks
       WHERE target = ? AND type = ?;
     """, [target, typeKey]);
   }
 
-  void _cleanupOrphanMarkInfo() {
+  void _cleanupOrphanComicMarks() {
     _db.execute("""
-      DELETE FROM comic_mark_info
-      WHERE NOT EXISTS (
-        SELECT 1 FROM comic_marks cm
-        WHERE cm.target = comic_mark_info.target
-          AND cm.type = comic_mark_info.type
-          AND cm.state != 0
-      ) AND NOT EXISTS (
-        SELECT 1 FROM comic_mark_labels cml
-        INNER JOIN mark_labels ml ON ml.id = cml.label_id
-        WHERE cml.target = comic_mark_info.target
-          AND cml.type = comic_mark_info.type
-      );
+      DELETE FROM comic_marks
+      WHERE state = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM comic_mark_labels cml
+          INNER JOIN mark_labels ml ON ml.id = cml.label_id
+          WHERE cml.target = comic_marks.target
+            AND cml.type = comic_marks.type
+        );
     """);
   }
 
@@ -533,22 +683,16 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
   }) {
     final timestamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
     _runInTransaction(() {
-      if (state == ReadingState.unread) {
-        _db.execute("""
-          DELETE FROM comic_marks
-          WHERE target = ? AND type = ?;
-        """, [target, type.key]);
-        if (_hasAnyMarkInDb(target, type.key)) {
-          _upsertMarkInfo(target, type, comic: comic, updatedAt: timestamp);
-        } else {
-          _deleteMarkInfo(target, type.key);
-        }
+      if (state == ReadingState.unread && !_hasAnyLabelInDb(target, type.key)) {
+        _deleteComicMarkRow(target, type.key);
       } else {
-        _db.execute("""
-          INSERT OR REPLACE INTO comic_marks (target, type, state)
-          VALUES (?, ?, ?);
-        """, [target, type.key, state.code]);
-        _upsertMarkInfo(target, type, comic: comic, updatedAt: timestamp);
+        _upsertComicMarkWithState(
+          target,
+          type,
+          state,
+          comic: comic,
+          updatedAt: timestamp,
+        );
       }
     });
     _invalidateMarksCache();
@@ -564,37 +708,18 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     if (list.isEmpty) return;
     final timestamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
     _runInTransaction(() {
-      if (state == ReadingState.unread) {
-        final stmt = _db.prepare("""
-          DELETE FROM comic_marks
-          WHERE target = ? AND type = ?;
-        """);
-        try {
-          for (final comic in list) {
-            stmt.execute([comic.target, comic.type.key]);
-            if (_hasAnyMarkInDb(comic.target, comic.type.key)) {
-              _upsertMarkInfo(comic.target, comic.type,
-                  comic: comic, updatedAt: timestamp);
-            } else {
-              _deleteMarkInfo(comic.target, comic.type.key);
-            }
-          }
-        } finally {
-          stmt.dispose();
-        }
-      } else {
-        final stmt = _db.prepare("""
-          INSERT OR REPLACE INTO comic_marks (target, type, state)
-          VALUES (?, ?, ?);
-        """);
-        try {
-          for (final comic in list) {
-            stmt.execute([comic.target, comic.type.key, state.code]);
-            _upsertMarkInfo(comic.target, comic.type,
-                comic: comic, updatedAt: timestamp);
-          }
-        } finally {
-          stmt.dispose();
+      for (final comic in list) {
+        if (state == ReadingState.unread &&
+            !_hasAnyLabelInDb(comic.target, comic.type.key)) {
+          _deleteComicMarkRow(comic.target, comic.type.key);
+        } else {
+          _upsertComicMarkWithState(
+            comic.target,
+            comic.type,
+            state,
+            comic: comic,
+            updatedAt: timestamp,
+          );
         }
       }
     });
@@ -615,7 +740,12 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         INSERT OR IGNORE INTO comic_mark_labels (target, type, label_id)
         VALUES (?, ?, ?);
       """, [target, type.key, labelId]);
-      _upsertMarkInfo(target, type, comic: comic, updatedAt: timestamp);
+      _upsertComicMarkInfoKeepingState(
+        target,
+        type,
+        comic: comic,
+        updatedAt: timestamp,
+      );
     });
     _invalidateMarksCache();
     saveData();
@@ -634,10 +764,16 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         DELETE FROM comic_mark_labels
         WHERE target = ? AND type = ? AND label_id = ?;
       """, [target, type.key, labelId]);
-      if (_hasAnyMarkInDb(target, type.key)) {
-        _upsertMarkInfo(target, type, comic: comic, updatedAt: timestamp);
+      if (_hasReadingStateInDb(target, type.key) ||
+          _hasAnyLabelInDb(target, type.key)) {
+        _upsertComicMarkInfoKeepingState(
+          target,
+          type,
+          comic: comic,
+          updatedAt: timestamp,
+        );
       } else {
-        _deleteMarkInfo(target, type.key);
+        _deleteComicMarkRow(target, type.key);
       }
     });
     _invalidateMarksCache();
@@ -660,8 +796,12 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
       try {
         for (final comic in list) {
           stmt.execute([comic.target, comic.type.key, labelId]);
-          _upsertMarkInfo(comic.target, comic.type,
-              comic: comic, updatedAt: timestamp);
+          _upsertComicMarkInfoKeepingState(
+            comic.target,
+            comic.type,
+            comic: comic,
+            updatedAt: timestamp,
+          );
         }
       } finally {
         stmt.dispose();
@@ -687,11 +827,16 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
       try {
         for (final comic in list) {
           stmt.execute([comic.target, comic.type.key, labelId]);
-          if (_hasAnyMarkInDb(comic.target, comic.type.key)) {
-            _upsertMarkInfo(comic.target, comic.type,
-                comic: comic, updatedAt: timestamp);
+          if (_hasReadingStateInDb(comic.target, comic.type.key) ||
+              _hasAnyLabelInDb(comic.target, comic.type.key)) {
+            _upsertComicMarkInfoKeepingState(
+              comic.target,
+              comic.type,
+              comic: comic,
+              updatedAt: timestamp,
+            );
           } else {
-            _deleteMarkInfo(comic.target, comic.type.key);
+            _deleteComicMarkRow(comic.target, comic.type.key);
           }
         }
       } finally {
@@ -704,15 +849,11 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
 
   void clearComicMarks(String target, FavoriteType type) {
     _runInTransaction(() {
-      _db.execute("""
-        DELETE FROM comic_marks
-        WHERE target = ? AND type = ?;
-      """, [target, type.key]);
+      _deleteComicMarkRow(target, type.key);
       _db.execute("""
         DELETE FROM comic_mark_labels
         WHERE target = ? AND type = ?;
       """, [target, type.key]);
-      _deleteMarkInfo(target, type.key);
     });
     _invalidateMarksCache();
     saveData();
@@ -751,16 +892,20 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
       return false;
     }
 
+    final infoChecked =
+        mergedName.isNotEmpty && mergedCover.isNotEmpty ? 1 : 0;
+
     _db.execute("""
-      INSERT INTO comic_mark_info (
-        target, type, name, author, cover_path, source, updated_at
+      INSERT INTO comic_marks (
+        target, type, state, name, author, cover_path, source, updated_at, info_checked
       )
-      VALUES (?, ?, ?, ?, ?, ?, 0)
+      VALUES (?, ?, 0, ?, ?, ?, ?, 0, ?)
       ON CONFLICT(target, type) DO UPDATE SET
-        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_mark_info.name END,
-        author = CASE WHEN excluded.author != '' THEN excluded.author ELSE comic_mark_info.author END,
-        cover_path = CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_mark_info.cover_path END,
-        source = CASE WHEN excluded.source != '' THEN excluded.source ELSE comic_mark_info.source END;
+        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE comic_marks.name END,
+        author = CASE WHEN excluded.author != '' THEN excluded.author ELSE comic_marks.author END,
+        cover_path = CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END,
+        source = CASE WHEN excluded.source != '' THEN excluded.source ELSE comic_marks.source END,
+        info_checked = excluded.info_checked;
     """, [
       comic.target,
       comic.type.key,
@@ -768,6 +913,7 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
       mergedAuthor,
       mergedCover,
       mergedSource,
+      infoChecked,
     ]);
     _invalidateMarksCache();
     if (save) {
@@ -778,9 +924,13 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
 
   /// Backfills missing comic metadata (name, author, cover, source) for marked
   /// comics from local favorites and reading history.
+  ///
+  /// Entries that were already checked and still missing info are skipped on
+  /// subsequent calls unless [forceRecheck] is true (used after import/merge).
   int backfillMarkedComicsInfo({
     Iterable<History>? histories,
     bool save = true,
+    bool forceRecheck = false,
   }) {
     if (!_dbOpen) return 0;
     _ensureMarksCache();
@@ -789,12 +939,16 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     final missingKeys = <(String, int)>{};
     for (final key in _cachedComicMarks.keys) {
       final info = _cachedMarkInfo[key];
-      if (info == null || info.name.isEmpty || info.coverPath.isEmpty) {
-        missingKeys.add(key);
-      }
+      final needsInfo =
+          info == null || info.name.isEmpty || info.coverPath.isEmpty;
+      if (!needsInfo) continue;
+      if (!forceRecheck && info != null && info.infoChecked) continue;
+      missingKeys.add(key);
     }
     if (missingKeys.isEmpty) return 0;
 
+    debugBackfillScanCount++;
+    final checkedKeys = Set<(String, int)>.from(missingKeys);
     final resolved = <(String, int), _MarkedComicInfo>{};
 
     // 1. Match from local favorites folders.
@@ -819,6 +973,7 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
           coverPath: coverPath.isNotEmpty ? coverPath : (prev?.coverPath ?? ''),
           source: source.isNotEmpty ? source : (prev?.source ?? ''),
           updatedAt: 0,
+          infoChecked: true,
         );
         if (resolved[key]!.name.isNotEmpty &&
             resolved[key]!.coverPath.isNotEmpty) {
@@ -869,55 +1024,74 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
             source:
                 (prev != null && prev.source.isNotEmpty) ? prev.source : source,
             updatedAt: 0,
+            infoChecked: true,
           );
         }
       }
     }
 
-    if (resolved.isEmpty) return 0;
-
     var updatedCount = 0;
+    var markedCheckedAny = false;
     _runInTransaction(() {
-      final stmt = _db.prepare("""
-        INSERT INTO comic_mark_info (
-          target, type, name, author, cover_path, source, updated_at
+      final upsertStmt = _db.prepare("""
+        INSERT INTO comic_marks (
+          target, type, state, name, author, cover_path, source, updated_at, info_checked
         )
-        VALUES (?, ?, ?, ?, ?, ?, 0)
+        VALUES (?, ?, 0, ?, ?, ?, ?, 0, 1)
         ON CONFLICT(target, type) DO UPDATE SET
-          name = CASE WHEN comic_mark_info.name = '' AND excluded.name != '' THEN excluded.name ELSE comic_mark_info.name END,
-          author = CASE WHEN comic_mark_info.author = '' AND excluded.author != '' THEN excluded.author ELSE comic_mark_info.author END,
-          cover_path = CASE WHEN comic_mark_info.cover_path = '' AND excluded.cover_path != '' THEN excluded.cover_path ELSE comic_mark_info.cover_path END,
-          source = CASE WHEN comic_mark_info.source = '' AND excluded.source != '' THEN excluded.source ELSE comic_mark_info.source END;
+          name = CASE WHEN comic_marks.name = '' AND excluded.name != '' THEN excluded.name ELSE comic_marks.name END,
+          author = CASE WHEN comic_marks.author = '' AND excluded.author != '' THEN excluded.author ELSE comic_marks.author END,
+          cover_path = CASE WHEN comic_marks.cover_path = '' AND excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END,
+          source = CASE WHEN comic_marks.source = '' AND excluded.source != '' THEN excluded.source ELSE comic_marks.source END,
+          info_checked = 1;
+      """);
+      final markCheckedStmt = _db.prepare("""
+        INSERT INTO comic_marks (
+          target, type, state, name, author, cover_path, source, updated_at, info_checked
+        )
+        VALUES (?, ?, 0, '', '', '', '', 0, 1)
+        ON CONFLICT(target, type) DO UPDATE SET
+          info_checked = 1;
       """);
       try {
-        for (final entry in resolved.entries) {
-          final key = entry.key;
-          final candidate = entry.value;
+        for (final key in checkedKeys) {
           final existing = _cachedMarkInfo[key];
-          final willChange = existing == null ||
-              (existing.name.isEmpty && candidate.name.isNotEmpty) ||
-              (existing.author.isEmpty && candidate.author.isNotEmpty) ||
-              (existing.coverPath.isEmpty && candidate.coverPath.isNotEmpty) ||
-              (existing.source.isEmpty && candidate.source.isNotEmpty);
-          if (!willChange) continue;
-          stmt.execute([
-            key.$1,
-            key.$2,
-            candidate.name,
-            candidate.author,
-            candidate.coverPath,
-            candidate.source,
-          ]);
-          updatedCount++;
+          final candidate = resolved[key];
+          if (candidate != null) {
+            final willChange = existing == null ||
+                (existing.name.isEmpty && candidate.name.isNotEmpty) ||
+                (existing.author.isEmpty && candidate.author.isNotEmpty) ||
+                (existing.coverPath.isEmpty &&
+                    candidate.coverPath.isNotEmpty) ||
+                (existing.source.isEmpty && candidate.source.isNotEmpty);
+            if (willChange) {
+              upsertStmt.execute([
+                key.$1,
+                key.$2,
+                candidate.name,
+                candidate.author,
+                candidate.coverPath,
+                candidate.source,
+              ]);
+              updatedCount++;
+              markedCheckedAny = true;
+              continue;
+            }
+          }
+          if (existing == null || !existing.infoChecked) {
+            markCheckedStmt.execute([key.$1, key.$2]);
+            markedCheckedAny = true;
+          }
         }
       } finally {
-        stmt.dispose();
+        upsertStmt.dispose();
+        markCheckedStmt.dispose();
       }
     });
 
-    if (updatedCount > 0) {
-      _invalidateMarksCache();
-      if (save) {
+    if (markedCheckedAny) {
+      _invalidateMarksCache(notify: updatedCount > 0);
+      if (updatedCount > 0 && save) {
         saveData();
       }
     }
@@ -1077,7 +1251,7 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         DELETE FROM mark_labels
         WHERE id = ?;
       """, [id]);
-      _cleanupOrphanMarkInfo();
+      _cleanupOrphanComicMarks();
     });
     _invalidateMarksCache();
     saveData();
@@ -1139,7 +1313,8 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
     final hasLabels = srcTables.contains('mark_labels');
     final hasStates = srcTables.contains('comic_marks');
     final hasLinks = srcTables.contains('comic_mark_labels');
-    final hasInfo = srcTables.contains('comic_mark_info');
+    final hasInfo = srcTables.contains('comic_mark_info') &&
+        isLegacyMarkInfoTable(srcDb, 'comic_mark_info');
     if (!hasLabels && !hasStates && !hasLinks && !hasInfo) {
       return;
     }
@@ -1181,27 +1356,6 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         }
       }
 
-      if (hasStates) {
-        final rows = srcDb.select("""
-          SELECT target, type, state
-          FROM comic_marks;
-        """);
-        final stmt = _db.prepare("""
-          INSERT OR REPLACE INTO comic_marks (target, type, state)
-          VALUES (?, ?, ?);
-        """);
-        try {
-          for (final row in rows) {
-            final state = ReadingState.fromCode(row["state"] as int?);
-            if (state != ReadingState.unread) {
-              stmt.execute([row["target"], row["type"], state.code]);
-            }
-          }
-        } finally {
-          stmt.dispose();
-        }
-      }
-
       if (hasLinks && labelIdMap.isNotEmpty) {
         final rows = srcDb.select("""
           SELECT target, type, label_id
@@ -1223,52 +1377,239 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         }
       }
 
-      if (hasInfo) {
+      if (hasStates) {
+        final srcCols = srcDb
+            .select("PRAGMA table_info(comic_marks);")
+            .map((r) => r["name"] as String)
+            .toSet();
+        final selectCols = <String>['target', 'type', 'state'];
+        for (final col in const [
+          'name',
+          'author',
+          'cover_path',
+          'source',
+          'updated_at',
+        ]) {
+          if (srcCols.contains(col)) {
+            selectCols.add(col);
+          }
+        }
         final rows = srcDb.select("""
-          SELECT target, type, name, author, cover_path, source, updated_at
-          FROM comic_mark_info;
+          SELECT ${selectCols.join(', ')}
+          FROM comic_marks;
         """);
-        final stmt = _db.prepare("""
-          INSERT INTO comic_mark_info (
-            target, type, name, author, cover_path, source, updated_at
+        final upsertWithStateStmt = _db.prepare("""
+          INSERT INTO comic_marks (
+            target, type, state, name, author, cover_path, source, updated_at, info_checked
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(target, type) DO UPDATE SET
+            state = excluded.state,
             name = CASE
-              WHEN excluded.updated_at >= comic_mark_info.updated_at AND excluded.name != '' THEN excluded.name
-              WHEN comic_mark_info.name = '' THEN excluded.name
-              ELSE comic_mark_info.name
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+              WHEN comic_marks.name = '' THEN excluded.name
+              ELSE comic_marks.name
             END,
             author = CASE
-              WHEN excluded.updated_at >= comic_mark_info.updated_at AND excluded.author != '' THEN excluded.author
-              WHEN comic_mark_info.author = '' THEN excluded.author
-              ELSE comic_mark_info.author
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.author != '' THEN excluded.author
+              WHEN comic_marks.author = '' THEN excluded.author
+              ELSE comic_marks.author
             END,
             cover_path = CASE
-              WHEN excluded.updated_at >= comic_mark_info.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
-              WHEN comic_mark_info.cover_path = '' THEN excluded.cover_path
-              ELSE comic_mark_info.cover_path
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+              WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+              ELSE comic_marks.cover_path
             END,
             source = CASE
-              WHEN excluded.updated_at >= comic_mark_info.updated_at AND excluded.source != '' THEN excluded.source
-              WHEN comic_mark_info.source = '' THEN excluded.source
-              ELSE comic_mark_info.source
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.source != '' THEN excluded.source
+              WHEN comic_marks.source = '' THEN excluded.source
+              ELSE comic_marks.source
             END,
-            updated_at = MAX(comic_mark_info.updated_at, excluded.updated_at);
+            updated_at = MAX(comic_marks.updated_at, excluded.updated_at),
+            info_checked = CASE
+              WHEN (CASE
+                WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+                WHEN comic_marks.name = '' THEN excluded.name
+                ELSE comic_marks.name
+              END) != ''
+              AND (CASE
+                WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+                WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+                ELSE comic_marks.cover_path
+              END) != ''
+              THEN 1
+              ELSE 0
+            END;
+        """);
+        final upsertInfoOnlyStmt = _db.prepare("""
+          INSERT INTO comic_marks (
+            target, type, state, name, author, cover_path, source, updated_at, info_checked
+          )
+          VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(target, type) DO UPDATE SET
+            name = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+              WHEN comic_marks.name = '' THEN excluded.name
+              ELSE comic_marks.name
+            END,
+            author = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.author != '' THEN excluded.author
+              WHEN comic_marks.author = '' THEN excluded.author
+              ELSE comic_marks.author
+            END,
+            cover_path = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+              WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+              ELSE comic_marks.cover_path
+            END,
+            source = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.source != '' THEN excluded.source
+              WHEN comic_marks.source = '' THEN excluded.source
+              ELSE comic_marks.source
+            END,
+            updated_at = MAX(comic_marks.updated_at, excluded.updated_at),
+            info_checked = CASE
+              WHEN (CASE
+                WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+                WHEN comic_marks.name = '' THEN excluded.name
+                ELSE comic_marks.name
+              END) != ''
+              AND (CASE
+                WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+                WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+                ELSE comic_marks.cover_path
+              END) != ''
+              THEN 1
+              ELSE 0
+            END;
         """);
         try {
           for (final row in rows) {
             final target = row["target"];
             final type = row["type"];
             if (target is! String || type is! int) continue;
+            final state = ReadingState.fromCode(row["state"] as int?);
+            final name = srcCols.contains('name')
+                ? ((row["name"] as String?) ?? '').trim()
+                : '';
+            final author = srcCols.contains('author')
+                ? ((row["author"] as String?) ?? '').trim()
+                : '';
+            final coverPath = srcCols.contains('cover_path')
+                ? ((row["cover_path"] as String?) ?? '').trim()
+                : '';
+            final source = srcCols.contains('source')
+                ? ((row["source"] as String?) ?? '').trim()
+                : '';
+            final updatedAt = srcCols.contains('updated_at')
+                ? ((row["updated_at"] as int?) ?? 0)
+                : 0;
+            final infoChecked =
+                name.isNotEmpty && coverPath.isNotEmpty ? 1 : 0;
+
+            if (state != ReadingState.unread) {
+              upsertWithStateStmt.execute([
+                target,
+                type,
+                state.code,
+                name,
+                author,
+                coverPath,
+                source,
+                updatedAt,
+                infoChecked,
+              ]);
+            } else if (name.isNotEmpty ||
+                author.isNotEmpty ||
+                coverPath.isNotEmpty ||
+                source.isNotEmpty ||
+                updatedAt > 0) {
+              upsertInfoOnlyStmt.execute([
+                target,
+                type,
+                name,
+                author,
+                coverPath,
+                source,
+                updatedAt,
+                infoChecked,
+              ]);
+            }
+          }
+        } finally {
+          upsertWithStateStmt.dispose();
+          upsertInfoOnlyStmt.dispose();
+        }
+      }
+
+      if (hasInfo) {
+        final rows = srcDb.select("""
+          SELECT target, type, name, author, cover_path, source, updated_at
+          FROM comic_mark_info;
+        """);
+        final stmt = _db.prepare("""
+          INSERT INTO comic_marks (
+            target, type, state, name, author, cover_path, source, updated_at, info_checked
+          )
+          VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(target, type) DO UPDATE SET
+            name = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+              WHEN comic_marks.name = '' THEN excluded.name
+              ELSE comic_marks.name
+            END,
+            author = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.author != '' THEN excluded.author
+              WHEN comic_marks.author = '' THEN excluded.author
+              ELSE comic_marks.author
+            END,
+            cover_path = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+              WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+              ELSE comic_marks.cover_path
+            END,
+            source = CASE
+              WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.source != '' THEN excluded.source
+              WHEN comic_marks.source = '' THEN excluded.source
+              ELSE comic_marks.source
+            END,
+            updated_at = MAX(comic_marks.updated_at, excluded.updated_at),
+            info_checked = CASE
+              WHEN (CASE
+                WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.name != '' THEN excluded.name
+                WHEN comic_marks.name = '' THEN excluded.name
+                ELSE comic_marks.name
+              END) != ''
+              AND (CASE
+                WHEN excluded.updated_at >= comic_marks.updated_at AND excluded.cover_path != '' THEN excluded.cover_path
+                WHEN comic_marks.cover_path = '' THEN excluded.cover_path
+                ELSE comic_marks.cover_path
+              END) != ''
+              THEN 1
+              ELSE 0
+            END;
+        """);
+        try {
+          for (final row in rows) {
+            final target = row["target"];
+            final type = row["type"];
+            if (target is! String || type is! int) continue;
+            final name = ((row["name"] as String?) ?? '').trim();
+            final author = ((row["author"] as String?) ?? '').trim();
+            final coverPath = ((row["cover_path"] as String?) ?? '').trim();
+            final source = ((row["source"] as String?) ?? '').trim();
+            final updatedAt = (row["updated_at"] as int?) ?? 0;
+            final infoChecked =
+                name.isNotEmpty && coverPath.isNotEmpty ? 1 : 0;
             stmt.execute([
               target,
               type,
-              ((row["name"] as String?) ?? '').trim(),
-              ((row["author"] as String?) ?? '').trim(),
-              ((row["cover_path"] as String?) ?? '').trim(),
-              ((row["source"] as String?) ?? '').trim(),
-              (row["updated_at"] as int?) ?? 0,
+              name,
+              author,
+              coverPath,
+              source,
+              updatedAt,
+              infoChecked,
             ]);
           }
         } finally {
@@ -1276,7 +1617,7 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         }
       }
 
-      _cleanupOrphanMarkInfo();
+      _cleanupOrphanComicMarks();
     });
     _invalidateMarksCache();
   }

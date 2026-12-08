@@ -296,16 +296,69 @@ bool _isImageFile(File file) {
   final name = file.name;
   if (name.isEmpty || name.startsWith('.')) return false;
   final lower = name.toLowerCase();
-  if (lower == 'cover.jpg') return false;
   final dot = lower.lastIndexOf('.');
+  final stem = dot == -1 ? lower : lower.substring(0, dot);
+  if (stem == 'cover') return false;
   if (dot != -1) {
     final ext = lower.substring(dot + 1);
     if (_imageExtensions.contains(ext)) return true;
     if (_nonImageExtensions.contains(ext)) return false;
-    final stem = lower.substring(0, dot);
     return stem.isNotEmpty && RegExp(r'^\d+$').hasMatch(stem);
   }
   return RegExp(r'^\d+$').hasMatch(lower);
+}
+
+int _compareImageFiles(File a, File b) {
+  final aLower = a.name.toLowerCase();
+  final bLower = b.name.toLowerCase();
+  final aDot = aLower.lastIndexOf('.');
+  final bDot = bLower.lastIndexOf('.');
+  final aStem = aDot == -1 ? aLower : aLower.substring(0, aDot);
+  final bStem = bDot == -1 ? bLower : bLower.substring(0, bDot);
+  final aNum = int.tryParse(aStem);
+  final bNum = int.tryParse(bStem);
+  if (aNum != null && bNum != null && aNum != bNum) {
+    return aNum.compareTo(bNum);
+  }
+  if (aNum != null && bNum == null) return -1;
+  if (aNum == null && bNum != null) return 1;
+  return aLower.compareTo(bLower);
+}
+
+File? _findFirstDirectImage(Directory dir) {
+  if (!dir.existsSync()) return null;
+  final images = <File>[];
+  try {
+    for (final entity in dir.listSync()) {
+      if (entity is File && _isImageFile(entity)) {
+        images.add(entity);
+      }
+    }
+  } catch (_) {
+    return null;
+  }
+  if (images.isEmpty) return null;
+  images.sort(_compareImageFiles);
+  return images.first;
+}
+
+File? _findFirstImageFile(
+  Directory folderDir,
+  UnlinkedDownloadFolder folder, {
+  List<int>? chapterNumbers,
+}) {
+  if (!folderDir.existsSync()) return null;
+  if (folder.hasChapters) {
+    final chapters = (chapterNumbers ?? folder.chapterNumbers).toList()..sort();
+    for (final epNum in chapters) {
+      final first = _findFirstDirectImage(
+        Directory('${folderDir.path}/$epNum'),
+      );
+      if (first != null) return first;
+    }
+    return null;
+  }
+  return _findFirstDirectImage(folderDir);
 }
 
 int _countDirectImages(Directory dir) {
@@ -516,16 +569,72 @@ List<UnlinkedDownloadFolder> scanUnlinkedFolders({
 }
 
 List<int> _resolveDownloadedEps(List<int> chapterNumbers, int totalEps) {
-  final raw = chapterNumbers.map((n) => n - 1).where((i) => i >= 0).toSet().toList()
-    ..sort();
-  if (raw.isEmpty) {
-    return totalEps > 0 ? [0] : const [0];
-  }
   if (totalEps <= 0) {
-    return raw;
+    return const [];
   }
-  final valid = raw.where((i) => i < totalEps).toList();
-  return valid.isNotEmpty ? valid : raw;
+  return chapterNumbers
+      .map((n) => n - 1)
+      .where((i) => i >= 0 && i < totalEps)
+      .toSet()
+      .toList()
+    ..sort();
+}
+
+String? _validateChapterLayout(
+  UnlinkedDownloadFolder folder, {
+  required bool comicHasChapters,
+  int totalEps = 0,
+}) {
+  if (folder.hasChapters && !comicHasChapters) {
+    return "文件夹包含章节子目录，但所选漫画没有章节，结构不匹配".tl;
+  }
+  if (!folder.hasChapters && comicHasChapters) {
+    return "文件夹没有章节子目录，但所选漫画按章节存储，结构不匹配".tl;
+  }
+  if (comicHasChapters) {
+    final validEps = _resolveDownloadedEps(folder.chapterNumbers, totalEps);
+    if (validEps.isEmpty) {
+      return "文件夹中的章节编号超出所选漫画的章节范围".tl;
+    }
+  }
+  return null;
+}
+
+bool _downloadedItemHasChapters(DownloadedItem item) {
+  if (item is DownloadedComic || item is DownloadedJmComic) {
+    return true;
+  }
+  if (item is DownloadedHtComic) {
+    return item.comic.hasChapters;
+  }
+  if (item is CustomDownloadedItem) {
+    return item.chapters != null && item.chapters!.isNotEmpty;
+  }
+  return false;
+}
+
+String? _validateRecoveredItemLayout(
+  UnlinkedDownloadFolder folder,
+  DownloadedItem item,
+) {
+  final comicHasChapters = _downloadedItemHasChapters(item);
+  final layoutError = _validateChapterLayout(
+    folder,
+    comicHasChapters: comicHasChapters,
+    totalEps: item.eps.length,
+  );
+  if (layoutError != null) return layoutError;
+  if (comicHasChapters) {
+    final epSet = folder.chapterNumbers.toSet();
+    final valid = item.downloadedEps.isNotEmpty &&
+        item.downloadedEps.every(
+          (i) => i >= 0 && i < item.eps.length && epSet.contains(i + 1),
+        );
+    if (!valid) {
+      return "文件夹中的章节编号超出所选漫画的章节范围".tl;
+    }
+  }
+  return null;
 }
 
 String? _extractHitomiId(String target) {
@@ -682,9 +791,9 @@ class DownloadRecoveryService {
     return Res(candidates, subData: maxPage);
   }
 
-  /// Fetches full comic details for [candidate], constructs the matching
-  /// [DownloadedItem], and writes it to `download.db` pointing at
-  /// [folder.directoryName] without touching any files on disk.
+  /// Fetches full comic details for [candidate], validates layout consistency,
+  /// ensures `cover.jpg` exists (copying from the first image if missing), and
+  /// writes the record to `download.db` pointing at [folder.directoryName].
   Future<RecoveryResult> recoverFolder(
     UnlinkedDownloadFolder folder,
     RecoveryCandidate candidate,
@@ -693,6 +802,14 @@ class DownloadRecoveryService {
       return RecoveryResult(
         status: RecoveryStatus.unsupportedSource,
         message: "该漫画源暂不支持恢复".tl,
+      );
+    }
+
+    final folderDir = Directory(folder.path);
+    if (_findFirstImageFile(folderDir, folder) == null) {
+      return RecoveryResult(
+        status: RecoveryStatus.failed,
+        message: "文件夹中没有可用的图片文件".tl,
       );
     }
 
@@ -705,12 +822,48 @@ class DownloadRecoveryService {
     }
 
     final item = fetched.data;
+    final layoutError = _validateRecoveredItemLayout(folder, item);
+    if (layoutError != null) {
+      return RecoveryResult(
+        status: RecoveryStatus.failed,
+        message: layoutError,
+      );
+    }
+
     if (_downloadManager.isExists(item.id)) {
       return RecoveryResult(
         status: RecoveryStatus.alreadyExists,
         item: item,
         message: "该漫画已在下载记录中，未覆盖".tl,
       );
+    }
+
+    final validChapterNums = _downloadedItemHasChapters(item)
+        ? item.downloadedEps.map((i) => i + 1).toList()
+        : null;
+    final firstImage = _findFirstImageFile(
+      folderDir,
+      folder,
+      chapterNumbers: validChapterNums,
+    );
+    if (firstImage == null) {
+      return RecoveryResult(
+        status: RecoveryStatus.failed,
+        message: "文件夹中没有可用的图片文件".tl,
+      );
+    }
+
+    final coverFile = File('${folderDir.path}/cover.jpg');
+    if (!coverFile.existsSync()) {
+      try {
+        firstImage.copySync(coverFile.path);
+        item.comicSize = folderDir.getMBSizeSync();
+      } catch (e) {
+        return RecoveryResult(
+          status: RecoveryStatus.failed,
+          message: e.toString(),
+        );
+      }
     }
 
     final written = _downloadManager.addRecoveredDownload(
@@ -747,24 +900,25 @@ class DownloadRecoveryService {
           final res = await PicacgNetwork().getComicInfo(target);
           if (res.error) return Res.fromErrorRes(res);
           final comic = res.data;
-          final chapters = List<String>.from(comic.eps);
-          final maxChapter = folder.chapterNumbers.isEmpty
-              ? 0
-              : folder.chapterNumbers.last;
-          while (chapters.length < maxChapter) {
-            chapters.add('EP ${chapters.length + 1}');
-          }
-          if (chapters.isEmpty) {
-            chapters.add('EP 1');
-          }
-          final downloadedEps = folder.hasChapters
-              ? _resolveDownloadedEps(folder.chapterNumbers, chapters.length)
-              : [0];
+          final chapters = comic.eps.getNoBlankList();
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: true,
+            totalEps: chapters.length,
+          );
+          if (layoutError != null) return Res.error(layoutError);
+          final downloadedEps =
+              _resolveDownloadedEps(folder.chapterNumbers, chapters.length);
           return Res(
             DownloadedComic(comic, chapters, size, downloadedEps),
           );
 
         case 'ehentai':
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: false,
+          );
+          if (layoutError != null) return Res.error(layoutError);
           final res = await EhNetwork().getGalleryInfo(target);
           if (res.error) return Res.fromErrorRes(res);
           return Res(DownloadedGallery(res.data, size));
@@ -779,10 +933,16 @@ class DownloadRecoveryService {
           }
           final totalEps = comic.epNames.isNotEmpty
               ? comic.epNames.length
+              // A comic without series is downloaded as chapter 1.
               : (comic.series.isEmpty ? 1 : comic.series.length);
-          final downloadedEps = folder.hasChapters
-              ? _resolveDownloadedEps(folder.chapterNumbers, totalEps)
-              : [0];
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: true,
+            totalEps: totalEps,
+          );
+          if (layoutError != null) return Res.error(layoutError);
+          final downloadedEps =
+              _resolveDownloadedEps(folder.chapterNumbers, totalEps);
           return Res(DownloadedJmComic(comic, size, downloadedEps));
 
         case 'htmanga':
@@ -790,18 +950,26 @@ class DownloadRecoveryService {
           final res = await HtmangaNetwork().getComicInfo(id);
           if (res.error) return Res.fromErrorRes(res);
           final comic = res.data;
+          final totalEps = comic.chapters?.length ?? 0;
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: comic.hasChapters,
+            totalEps: totalEps,
+          );
+          if (layoutError != null) return Res.error(layoutError);
           if (comic.hasChapters) {
-            final downloadedEps = folder.hasChapters
-                ? _resolveDownloadedEps(
-                    folder.chapterNumbers,
-                    comic.chapters!.length,
-                  )
-                : [0];
+            final downloadedEps =
+                _resolveDownloadedEps(folder.chapterNumbers, totalEps);
             return Res(DownloadedHtComic(comic, size, downloadedEps));
           }
           return Res(DownloadedHtComic(comic, size));
 
         case 'nhentai':
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: false,
+          );
+          if (layoutError != null) return Res.error(layoutError);
           final id = target.replaceFirst(
             RegExp(r'^(nhentai|nh)', caseSensitive: false),
             '',
@@ -821,6 +989,11 @@ class DownloadRecoveryService {
           );
 
         case 'hitomi':
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: false,
+          );
+          if (layoutError != null) return Res.error(layoutError);
           final id = _extractHitomiId(target);
           if (id == null) {
             return Res.error('Invalid Hitomi comic ID: $target');
@@ -851,6 +1024,15 @@ class DownloadRecoveryService {
           final res = await source.loadComicInfo!(target);
           if (res.error) return Res.fromErrorRes(res);
           final comic = res.data;
+          final comicHasChapters =
+              comic.chapters != null && comic.chapters!.isNotEmpty;
+          final totalEps = comic.chapters?.length ?? 0;
+          final layoutError = _validateChapterLayout(
+            folder,
+            comicHasChapters: comicHasChapters,
+            totalEps: totalEps,
+          );
+          if (layoutError != null) return Res.error(layoutError);
           String downloadId;
           try {
             downloadId = DownloadManager().generateId(source.key, comic.comicId);
@@ -859,17 +1041,14 @@ class DownloadRecoveryService {
           }
           final tags = <String>[];
           comic.tags.forEach((_, value) => tags.addAll(value));
-          final downloadedEps = comic.chapters != null && folder.hasChapters
-              ? _resolveDownloadedEps(
-                  folder.chapterNumbers,
-                  comic.chapters!.length,
-                )
+          final downloadedEps = comicHasChapters
+              ? _resolveDownloadedEps(folder.chapterNumbers, totalEps)
               : [0];
           return Res(
             CustomDownloadedItem(
               size,
               downloadedEps,
-              comic.chapters,
+              comicHasChapters ? comic.chapters : null,
               downloadId,
               comic.title,
               comic.subTitle ?? '',

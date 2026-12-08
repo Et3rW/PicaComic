@@ -148,7 +148,7 @@ class FavoriteItem {
         ComicType.hitomi => RegExp(r"\d+(?=\.html)").hasMatch(target)
             ? "hitomi${RegExp(r"\d+(?=\.html)").firstMatch(target)?[0]}"
             : target,
-        ComicType.htManga => "ht$target",
+        ComicType.htManga => "Ht$target",
         ComicType.nhentai => "nhentai$target",
         _ => DownloadManager().generateId(type.comicSource.key, target)
       };
@@ -333,7 +333,6 @@ class LocalFavoritesManager {
     'comic_marks',
     'mark_labels',
     'comic_mark_labels',
-    'comic_mark_info',
   };
 
   static bool _isSystemTable(String name) {
@@ -354,6 +353,11 @@ class LocalFavoritesManager {
   Map<int, int> _cachedLabelCounts = <int, int>{};
   Map<(String, int), _MarkedComicInfo> _cachedMarkInfo =
       <(String, int), _MarkedComicInfo>{};
+
+  /// Counts how many times [backfillMarkedComicsInfo] actually scanned folders
+  /// or history (as opposed to returning early when nothing needed checking).
+  @visibleForTesting
+  int debugBackfillScanCount = 0;
 
   Future<void> init() async {
     if (_dbOpen) {
@@ -519,7 +523,8 @@ class LocalFavoritesManager {
           .map((element) => element["name"] as String)
           .toList();
       final folders = allTmpTables
-          .where((name) => !_isSystemTable(name))
+          .where((name) =>
+              !_isSystemTable(name) && !isLegacyMarkInfoTable(tmp_db, name))
           .toList();
       LogManager.addLog(LogLevel.info, "LocalFavoritesManager.readData",
           "read folders from local database $folders");
@@ -567,7 +572,7 @@ class LocalFavoritesManager {
         }
       }
       _mergeMarksFromDb(tmp_db, allTmpTables.toSet());
-      backfillMarkedComicsInfo(save: false);
+      backfillMarkedComicsInfo(save: false, forceRecheck: true);
       LogManager.addLog(LogLevel.info, "LocalFavoritesManager",
           "skipped $skips comics, total ${res.length}");
       tmp_db.dispose();

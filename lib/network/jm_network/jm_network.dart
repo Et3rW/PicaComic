@@ -601,8 +601,8 @@ class JmNetwork {
       }
       // Searching an album id (also "JM123") returns no content, only the id
       // to open, e.g. {"total": 1, "redirect_aid": 123, "content": []}.
-      final redirect = res.data["redirect_aid"];
-      if (comics.isEmpty && redirect != null) {
+      final redirect = int.tryParse("${res.data["redirect_aid"]}");
+      if (comics.isEmpty && redirect != null && redirect > 0) {
         final brief = await _albumBrief(redirect.toString());
         if (brief != null) comics.add(brief);
       }

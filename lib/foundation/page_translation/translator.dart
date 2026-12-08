@@ -88,11 +88,19 @@ class TranslatorProvider {
   /// another device: same kind, address and model; names and keys may differ.
   bool sameService(TranslatorProvider other) =>
       kind == other.kind &&
-      _normalUrl(url) == _normalUrl(other.url) &&
+      _normalUrl(kind, url) == _normalUrl(other.kind, other.url) &&
       model.trim() == other.model.trim();
 
-  static String _normalUrl(String url) =>
-      url.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+  /// An empty address means the vendor's own, as the requests below do.
+  static String _normalUrl(TranslatorKind kind, String url) {
+    url = url.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+    if (url.isNotEmpty) return url;
+    return switch (kind) {
+      TranslatorKind.anthropic => 'https://api.anthropic.com',
+      TranslatorKind.gemini => 'https://generativelanguage.googleapis.com',
+      _ => url,
+    };
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,

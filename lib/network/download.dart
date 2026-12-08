@@ -100,7 +100,7 @@ class DownloadManager with _DownloadDb implements Listenable {
     final chosen = appdata.settings[22];
     if (chosen == "") {
       path = await defaultPath();
-    } else if (Directory(chosen).existsSync()) {
+    } else if (_readable(chosen)) {
       path = chosen;
     } else {
       // An iOS update moves the app container, and the downloads with it.
@@ -121,6 +121,20 @@ class DownloadManager with _DownloadDb implements Listenable {
       if (!file.existsSync()) {
         await file.create();
       }
+    }
+  }
+
+  /// Whether [dir] exists and can be listed. Without the storage
+  /// permission Android may still report a folder as existing.
+  static bool _readable(String dir) {
+    try {
+      var d = Directory(dir);
+      if (!d.existsSync()) return false;
+      d.listSync();
+      return true;
+    } catch (e) {
+      Log.error("IO", "Download directory not readable: $dir\n$e");
+      return false;
     }
   }
 
@@ -468,8 +482,16 @@ class DownloadManager with _DownloadDb implements Listenable {
   /// 获取漫画的长度, 适用于无章节的漫画
   Future<int> getComicLength(String id) async {
     var directory = Directory("$path/${getDirectory(id)}");
-    var files = directory.list();
-    return await files.length - 1;
+    // Pages are named by their index, as [getImage] looks them up; the
+    // cover and anything else is not a page.
+    int count = 0;
+    await for (var entity in directory.list()) {
+      if (entity is! File) continue;
+      if (RegExp(r"^\d+$").hasMatch(entity.name.replaceFirst(RegExp(r"\..+"), ""))) {
+        count++;
+      }
+    }
+    return count;
   }
 
   ///获取图片, 对于无章节的漫画, ep参数为0
