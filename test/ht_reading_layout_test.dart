@@ -145,10 +145,10 @@ void main() {
       ..directory = 'f';
     // Fetching the links alone deletes nothing: the task may still be
     // paused or cancelled.
-    task.links = await task.getLinks();
+    final links = await task.getLinks();
     expect(Directory('${dm.path}/f/1').existsSync(), isTrue);
     // As start() does once the task is still running.
-    await task.onLinksReady();
+    await task.onLinksReady(links);
     expect(Directory('${dm.path}/f/1').existsSync(), isFalse);
     expect(File('${dm.path}/f/2/0.jpg').existsSync(), isTrue);
     // The record no longer lists the folder that was cleared.

@@ -665,6 +665,10 @@ class _EhentaiGalleriesLoader {
     }
     page--;
     while (page >= cache.length) {
+      // Fewer pages than before, e.g. when a cleaned-up search starts again.
+      if (nextPage == null) {
+        return Res(const [], subData: cache.length);
+      }
       var res = await loadNext();
       if(res.error) {
         return Res.fromErrorRes(res);

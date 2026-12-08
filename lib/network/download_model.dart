@@ -165,7 +165,7 @@ abstract class DownloadingItem with _TransferSpeedMixin {
   /// Called once the links of a fresh task are in hand and the task is still
   /// running (not paused or cancelled meanwhile), before any page is
   /// written. A resumed task has its links already and skips it.
-  FutureOr<void> onLinksReady() {}
+  FutureOr<void> onLinksReady(Map<int, List<String>> links) {}
 
   @mustCallSuper
   FutureOr<void> onStart() {
@@ -238,9 +238,14 @@ abstract class DownloadingItem with _TransferSpeedMixin {
 
       // get image links and cover
       if (links == null) {
-        links = await getLinks();
+        // Kept by the task only once onLinksReady has run for them: a task
+        // paused before that fetches them again, and cancelling it deletes
+        // nothing, since it has no links.
+        var fetched = await getLinks();
         if (_runtimeKey != currentKey) return;
-        await onLinksReady();
+        await onLinksReady(fetched);
+        if (_runtimeKey != currentKey) return;
+        links = fetched;
       }
       if (_runtimeKey != currentKey) return;
       await downloadCover();

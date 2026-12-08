@@ -193,9 +193,9 @@ class DownloadingHtComic extends DownloadingItem {
   }
 
   @override
-  Future<void> onLinksReady() async {
+  Future<void> onLinksReady(Map<int, List<String>> links) async {
     if (!haveEps) return;
-    await _clearStaleChapterFolders(links!.keys.map((ep) => ep - 1));
+    await _clearStaleChapterFolders(links.keys.map((ep) => ep - 1));
   }
 
   @override
