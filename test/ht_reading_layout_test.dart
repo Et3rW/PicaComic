@@ -11,10 +11,12 @@ import 'package:pica_comic/tools/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/fake_http.dart';
+
 // A wnacg gallery read as a collection while its download has no chapter
 // folders (or the other way round) is read online instead of failing.
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final http = useFakeHttp();
   late Directory root;
 
   setUpAll(() {
@@ -120,5 +122,29 @@ void main() {
         downloadEps: [1])
       ..directory = 'e';
     expect((await task.toDownloadedItem()).downloadedEps, [0, 1]);
+  });
+
+  test('a chapter downloaded again where another one was starts clean',
+      () async {
+    const before = HtComicInfo('8', '', 'f', '', 2, {}, '', '', '', 0, [],
+        chapters: {'81': 'A', '82': 'B'});
+    final dm = DownloadManager();
+    expect(dm.addRecoveredDownload(DownloadedHtComic(before, 1.0, [0, 1]), 'f'),
+        isTrue);
+    for (final p in ['1/0.jpg', '1/1.jpg', '2/0.jpg']) {
+      File('${dm.path}/f/$p').createSync(recursive: true);
+    }
+
+    // A new chapter was put first: B stays second, A's place now holds N.
+    const after = HtComicInfo('8', '', 'f', '', 3, {}, '', '', '', 0, [],
+        chapters: {'80': 'N', '82': 'B', '83': 'C'});
+    http.file('photos-gallery-aid-80', 'htmanga/gallery.js');
+    http.file('photos-gallery-aid-82', 'htmanga/gallery.js');
+    final task = DownloadingHtComic(after, () {}, () {}, () async {}, 'Ht8',
+        downloadEps: [0, 1])
+      ..directory = 'f';
+    await task.getLinks();
+    expect(Directory('${dm.path}/f/1').existsSync(), isFalse);
+    expect(File('${dm.path}/f/2/0.jpg').existsSync(), isTrue);
   });
 }

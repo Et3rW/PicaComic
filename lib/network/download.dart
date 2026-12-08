@@ -156,6 +156,8 @@ class DownloadManager with _DownloadDb implements Listenable {
       return "无法访问该目录, 请检查存储权限".tl;
     }
     var source = Directory(path!);
+    // Restored with the old folder if the new one cannot be opened.
+    var wasUnavailable = unavailablePath;
     // Cleared once the new folder is in use and remembered.
     Directory? toEmpty;
     if (transform) {
@@ -192,7 +194,7 @@ class DownloadManager with _DownloadDb implements Listenable {
           }
         } catch (e) {
           // Keep using the old directory, which is still complete.
-          await _reopen(source);
+          await _reopen(source, wasUnavailable);
           return e.toString();
         }
         toEmpty = source;
@@ -204,7 +206,7 @@ class DownloadManager with _DownloadDb implements Listenable {
       await init();
     } catch (e) {
       Log.error("IO", "Failed to open the download folder $newPath: $e");
-      await _reopen(source);
+      await _reopen(source, wasUnavailable);
       return e.toString();
     }
     // Remembered before the old folder is emptied: if the app is closed
@@ -223,10 +225,12 @@ class DownloadManager with _DownloadDb implements Listenable {
     return "ok";
   }
 
-  /// Goes back to [dir], the folder in use before a move that failed.
-  Future<void> _reopen(Directory dir) async {
+  /// Goes back to [dir], the folder in use before a move that failed, and to
+  /// the folder the user chose but could not be found, if any.
+  Future<void> _reopen(Directory dir, String? wasUnavailable) async {
     _close();
     path = dir.path;
+    unavailablePath = wasUnavailable;
     _runInit = true;
     await _getInfo();
     await _initDb();

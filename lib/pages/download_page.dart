@@ -405,12 +405,18 @@ class DownloadPage extends StatelessWidget {
       );
       var fileName = "${comic.name}.pdf";
       fileName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '');
-      await createPdfFromComicWithIsolate(
-          title: comic.name,
-          comicPath: "${downloadManager.path}/${downloadManager.getDirectory(comic.id)}",
-          savePath: "${App.cachePath}/$fileName",
-          chapters: comic.eps,
-          chapterIndexes: comic.downloadedEps);
+      try {
+        await createPdfFromComicWithIsolate(
+            title: comic.name,
+            comicPath: "${downloadManager.path}/${downloadManager.getDirectory(comic.id)}",
+            savePath: "${App.cachePath}/$fileName",
+            chapters: comic.eps,
+            chapterIndexes: comic.downloadedEps);
+      } catch (e) {
+        if (!canceled) controller.close();
+        showToast(message: "${"导出失败".tl}: $e");
+        return;
+      }
       if (!canceled) {
         controller.close();
         await exportPdf("${App.cachePath}/$fileName");

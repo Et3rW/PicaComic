@@ -203,6 +203,23 @@ void main() {
       expect(withOne.providers.map((p) => p.key), ['k1', 'k2']);
     });
 
+    test('importing only keys is not blocked by a keyless copy first', () {
+      var here = otherSettings()
+        ..saveProvider(const TranslatorProvider(
+            id: 'here-3',
+            name: 'Claude here',
+            kind: TranslatorKind.anthropic,
+            url: 'https://api.anthropic.com',
+            model: 'm'));
+      here.importJson({
+        'providers': [
+          claude.withId('dup').copyWith(key: '').toJson(),
+          claude.withId('orig').copyWith(key: 'sk-1').toJson(),
+        ],
+      }, importSettings: false);
+      expect(here.providers.single.key, 'sk-1');
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({

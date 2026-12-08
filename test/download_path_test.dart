@@ -235,4 +235,20 @@ void main() {
     final saved = File('${App.dataPath}/settings').readAsStringSync();
     expect(saved, contains(target.path));
   });
+
+  test('a failed move keeps the warning that the chosen folder is missing',
+      () async {
+    final chosen = '${root.path}/sdcard/PicaComic';
+    appdata.settings[22] = chosen;
+    await DownloadManager().init();
+    expect(DownloadManager().unavailablePath, chosen);
+
+    final broken = Directory('${root.path}/broken2')..createSync();
+    File('${broken.path}/download.db').writeAsStringSync('not a database');
+    appdata.settings[22] = broken.path;
+    expect(await DownloadManager().updatePath(broken.path, transform: false),
+        isNot('ok'));
+    expect(DownloadManager().unavailablePath, chosen);
+    expect(DownloadManager().path, appDir);
+  });
 }

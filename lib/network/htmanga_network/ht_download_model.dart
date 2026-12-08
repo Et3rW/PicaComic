@@ -132,6 +132,25 @@ class DownloadingHtComic extends DownloadingItem {
     throw Exception("Failed to get chapter $chAid");
   }
 
+  /// Folders of [eps] still holding another chapter: the site removed or
+  /// inserted chapters since they were downloaded, so their pages would mix
+  /// with the new ones. Chapters still in place are kept. Only on a fresh
+  /// start; a resumed task has its links already.
+  Future<void> _clearStaleChapterFolders(List<int> eps) async {
+    var kept = <int>[];
+    if (DownloadManager().isExists(id)) {
+      var existing = await DownloadManager().getComicOrNull(id);
+      if (existing is DownloadedHtComic) {
+        kept = stillDownloadedChapters(existing, comic.chapters!);
+      }
+    }
+    for (var i in eps) {
+      if (kept.contains(i)) continue;
+      var folder = Directory("$path/${i + 1}");
+      if (await folder.exists()) await folder.delete(recursive: true);
+    }
+  }
+
   @override
   Future<Map<int, List<String>>> getLinks() async {
     if (!haveEps) {
@@ -140,6 +159,7 @@ class DownloadingHtComic extends DownloadingItem {
     }
     var eps = _downloadEps ??
         List.generate(comic.chapters!.length, (index) => index);
+    await _clearStaleChapterFolders(eps);
     var res = <int, List<String>>{};
     var futures = <Future>[];
     for (var i in eps) {

@@ -181,11 +181,14 @@ class TranslationSettings extends ChangeNotifier {
       }
       _dropKeylessCopies();
     } else if (importKeys) {
-      var incoming = _providersIn(json);
+      // Copies without a key would take the entries here that a copy with
+      // one should reach.
+      var incoming =
+          _providersIn(json).where((p) => p.key.isNotEmpty).toList();
       var matches = _match(incoming);
       for (var i = 0; i < incoming.length; i++) {
         var index = matches[i];
-        if (incoming[i].key.isEmpty || index == null) continue;
+        if (index == null) continue;
         _providers[index] = _providers[index].copyWith(key: incoming[i].key);
       }
     }

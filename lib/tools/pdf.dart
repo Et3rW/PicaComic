@@ -42,11 +42,15 @@ Future<void> createPdfFromComic({
     },
   ));
 
-  // Chapter folders win over pages left at the top by an earlier download
-  // of the same gallery before it became a collection.
-  bool multiChapters = Directory(comicPath).listSync().any((e) =>
-          e is Directory &&
-          RegExp(r"^[1-9]\d*$").hasMatch(e.path.replaceAll('\\', '/').split('/').last)) ||
+  // The record's chapters decide: a comic is read by chapter when every
+  // chapter it lists has its folder. Otherwise pages at the top win, even
+  // with a stray chapter folder from a download of the same gallery after it
+  // became a collection.
+  var chapterFoldersOk = chapterIndexes != null &&
+      chapterIndexes.isNotEmpty &&
+      chapterIndexes
+          .every((i) => Directory("$comicPath/${i + 1}").existsSync());
+  bool multiChapters = chapterFoldersOk ||
       !(File("$comicPath/0.jpg").existsSync()
       || File("$comicPath/0.png").existsSync()
       || File("$comicPath/0.webp").existsSync()
@@ -89,6 +93,7 @@ Future<void> createPdfFromComic({
   } else {
     for (int current = 0; current < chapterIndexes!.length; current++){
       var directory = Directory("$comicPath/${chapterIndexes[current]+1}");
+      if (!directory.existsSync()) continue;
       // add chapter title
       pdf.addPage(Page(
         build: (Context context) {
