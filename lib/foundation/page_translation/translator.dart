@@ -80,6 +80,33 @@ class TranslatorProvider {
         model: model ?? this.model,
       );
 
+  /// This entry under another [id].
+  TranslatorProvider withId(String id) => TranslatorProvider(
+      id: id, name: name, kind: kind, url: url, key: key, model: model);
+
+  /// Whether [other] is the same service, as when it was added separately on
+  /// another device: same kind, address and model; names and keys may differ.
+  bool sameService(TranslatorProvider other) =>
+      kind == other.kind &&
+      _normalUrl(kind, url) == _normalUrl(other.kind, other.url) &&
+      model.trim() == other.model.trim();
+
+  /// An empty address means the vendor's own, as the requests below do.
+  static String _normalUrl(TranslatorKind kind, String url) {
+    url = url.trim();
+    // Spelled as the requests spell it, e.g. with or without "/v1".
+    if (kind == TranslatorKind.openai && url.isNotEmpty) {
+      url = Translator.openAiBase(url);
+    }
+    url = url.toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+    if (url.isNotEmpty) return url;
+    return switch (kind) {
+      TranslatorKind.anthropic => 'https://api.anthropic.com',
+      TranslatorKind.gemini => 'https://generativelanguage.googleapis.com',
+      _ => url,
+    };
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,

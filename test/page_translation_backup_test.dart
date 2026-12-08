@@ -97,6 +97,199 @@ void main() {
     expect(store2.count, 0);
   });
 
+  group('the same service added on two devices', () {
+    // Ids are creation times, so each device has its own id for the service.
+    final there = claude.copyWith(name: 'Claude there');
+
+    TranslationSettings deviceWithKey() => otherSettings()
+      ..saveProvider(const TranslatorProvider(
+          id: 'here-1',
+          name: 'Claude here',
+          kind: TranslatorKind.anthropic,
+          url: 'https://api.anthropic.com/',
+          key: 'secret-here',
+          model: 'm'));
+
+    test('a backup without keys keeps the key and the entry here', () {
+      var here = deviceWithKey();
+      here.importJson(
+          {'providers': [there.copyWith(key: '').toJson()], 'active': 'p1'},
+          importKeys: false);
+      expect(here.providers.map((p) => p.id), ['here-1']);
+      expect(here.activeProvider?.key, 'secret-here');
+      expect(here.activeProvider?.name, 'Claude there');
+    });
+
+    test('a backup with keys updates the key of the entry here', () {
+      var here = deviceWithKey();
+      here.importJson({'providers': [there.toJson()], 'active': 'p1'});
+      expect(here.providers.map((p) => p.id), ['here-1']);
+      expect(here.activeProvider?.key, 'secret-1');
+    });
+
+    test('importing only keys finds the entry here', () {
+      var here = deviceWithKey();
+      here.importJson({'providers': [there.toJson()]}, importSettings: false);
+      expect(here.activeProvider?.key, 'secret-1');
+    });
+
+    test('a service without a key does not replace one that has it', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [
+          const TranslatorProvider(
+                  id: 'p9', name: 'Other', kind: TranslatorKind.gemini, model: 'g')
+              .toJson()
+        ],
+        'active': 'p9',
+      });
+      expect(here.providers.map((p) => p.id), ['here-1', 'p9']);
+      expect(here.activeProvider?.id, 'here-1');
+    });
+
+    test('an empty address means the vendor address', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [there.copyWith(url: '', key: '').toJson()],
+        'active': 'p1',
+      }, importKeys: false);
+      expect(here.providers.map((p) => p.id), ['here-1']);
+      expect(here.activeProvider?.key, 'secret-here');
+    });
+
+    test('an OpenAI-style address matches however it is spelled', () {
+      var here = otherSettings()
+        ..saveProvider(const TranslatorProvider(
+            id: 'here-2',
+            name: 'OpenAI here',
+            kind: TranslatorKind.openai,
+            url: 'https://api.openai.com/v1/chat/completions',
+            key: 'secret-here',
+            model: 'gpt'));
+      here.importJson({
+        'providers': [
+          const TranslatorProvider(
+                  id: 'p7',
+                  name: 'OpenAI there',
+                  kind: TranslatorKind.openai,
+                  url: 'https://api.openai.com',
+                  model: 'gpt')
+              .toJson()
+        ],
+        'active': 'p7',
+      }, importKeys: false);
+      expect(here.providers.map((p) => p.id), ['here-2']);
+      expect(here.activeProvider?.key, 'secret-here');
+    });
+
+    test('two copies of one service with their own keys stay two', () {
+      var here = TranslationSettings(File('${root.path}/d/settings.json'));
+      here.importJson({
+        'providers': [
+          claude.withId('a1').copyWith(key: 'k1').toJson(),
+          claude.withId('a2').copyWith(key: 'k2').toJson(),
+        ],
+        'active': 'a1',
+      });
+      expect(here.providers.map((p) => p.key), ['k1', 'k2']);
+
+      var withOne = deviceWithKey();
+      withOne.importJson({
+        'providers': [
+          claude.withId('a1').copyWith(key: 'k1').toJson(),
+          claude.withId('a2').copyWith(key: 'k2').toJson(),
+        ],
+      });
+      expect(withOne.providers.map((p) => p.key), ['k1', 'k2']);
+    });
+
+    test('importing only keys is not blocked by a keyless copy first', () {
+      var here = otherSettings()
+        ..saveProvider(const TranslatorProvider(
+            id: 'here-3',
+            name: 'Claude here',
+            kind: TranslatorKind.anthropic,
+            url: 'https://api.anthropic.com',
+            model: 'm'));
+      here.importJson({
+        'providers': [
+          claude.withId('dup').copyWith(key: '').toJson(),
+          claude.withId('orig').copyWith(key: 'sk-1').toJson(),
+        ],
+      }, importSettings: false);
+      expect(here.providers.single.key, 'sk-1');
+    });
+
+    test('a local model needs no key to become active', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [
+          const TranslatorProvider(
+                  id: 'ollama',
+                  name: 'Ollama',
+                  kind: TranslatorKind.openai,
+                  url: 'http://localhost:11434/v1',
+                  model: 'qwen')
+              .toJson()
+        ],
+        'active': 'ollama',
+      });
+      expect(here.activeProvider?.id, 'ollama');
+    });
+
+    test('a keyless copy first in a backup does not split the service', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [
+          claude.withId('b1').copyWith(key: '').toJson(),
+          claude.withId('b2').copyWith(key: 'new-key').toJson(),
+        ],
+        'active': 'b2',
+      });
+      expect(here.providers.map((p) => p.key), ['new-key']);
+      expect(here.activeProvider?.key, 'new-key');
+    });
+
+    test('on an empty install the choice in the backup stands in any order', () {
+      for (final order in [
+        ['g1', 'o1'],
+        ['o1', 'g1'],
+      ]) {
+        final providers = {
+          'g1': const TranslatorProvider(
+              id: 'g1', name: 'Google', kind: TranslatorKind.google),
+          'o1': const TranslatorProvider(
+              id: 'o1',
+              name: 'Cloud',
+              kind: TranslatorKind.openai,
+              url: 'https://api.example.com/v1',
+              model: 'm'),
+        };
+        var fresh = TranslationSettings(
+            File('${root.path}/fresh-${order.join()}/settings.json'));
+        fresh.importJson({
+          'providers': [for (final id in order) providers[id]!.toJson()],
+          'active': 'o1',
+        }, importKeys: false);
+        expect(fresh.activeProvider?.id, 'o1', reason: order.join(','));
+      }
+    });
+
+    test('keyless copies left by older imports are merged on load', () {
+      var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode({
+        'providers': [
+          claude.copyWith(key: 'secret-here').toJson(),
+          claude.withId('p2').copyWith(key: '').toJson(),
+        ],
+        'active': 'p2',
+      }));
+      var loaded = TranslationSettings(file);
+      expect(loaded.providers.map((p) => p.id), ['p1']);
+      expect(loaded.activeProvider?.key, 'secret-here');
+    });
+  });
+
   test('a page translated on both sides keeps the newer translation', () async {
     var store2 = TranslationStore('${root.path}/b.db')
       ..put('page-1', StoredPage(1, 1, const []))

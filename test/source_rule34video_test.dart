@@ -347,6 +347,7 @@ void main() {
       addTearDown(() => data.deleteSync(recursive: true));
       App.dataPath = data.path;
       appdata.settings[22] = '${data.path}/download';
+      Directory('${data.path}/download').createSync();
       await HistoryManager().init();
       await LocalFavoritesManager().init();
       await DownloadManager().init();

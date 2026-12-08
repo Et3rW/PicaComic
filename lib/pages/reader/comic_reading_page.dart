@@ -38,6 +38,7 @@ import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/tools/keep_screen_on.dart';
 import 'package:pica_comic/foundation/image_manager.dart';
 import 'package:pica_comic/foundation/history.dart';
+import 'package:pica_comic/network/htmanga_network/ht_download_model.dart';
 import 'package:pica_comic/tools/save_image.dart';
 import 'package:pica_comic/tools/time.dart';
 import 'package:pica_comic/network/jm_network/jm_network.dart';
@@ -149,11 +150,17 @@ class ComicReadingPage extends StatelessWidget {
   }
 
   ComicReadingPage.htmanga(String target, String title,
-      {super.key, this.initialPage = 1})
-      : initialEp = 1,
-        readingData = HtReadingData(title, target) {
+      {super.key,
+      this.initialPage = 1,
+      int initialEp = 1,
+      Map<String, String>? eps})
+      // The site may have removed chapters since the history was written.
+      : initialEp = eps == null || eps.isEmpty
+            ? initialEp
+            : initialEp.clamp(1, eps.length),
+        readingData = HtReadingData(title, target, eps: eps) {
     StateController.put(ComicReadingPageLogic(
-        initialEp,
+        this.initialEp,
         readingData,
         initialPage,
         () => _updateHistory(
@@ -649,7 +656,7 @@ class ComicReadingPage extends StatelessWidget {
         : "${task.title}${task.chapter == null ? "" : " ${task.chapter}"}: ";
     if (batch.stopReason != null) {
       showToast(
-          message: "$name${"翻译连续失败, 已停止".tl}: ${batch.stopReason}");
+          message: "$name${PageTranslationService.isKeyRejected(batch.stopReason) ? "API key无效或为空, 请到翻译设置里检查".tl : "翻译连续失败, 已停止".tl}: ${PageTranslationService.shownReason(batch.stopReason)}");
     } else if (batch.failed > 0) {
       showToast(
           message:
@@ -676,7 +683,9 @@ class ComicReadingPage extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               child: Text(
-                "${"这一页翻译失败".tl}: ${status!.message ?? ""}",
+                PageTranslationService.isKeyRejected(status!.message)
+                    ? "${"API key无效或为空, 请到翻译设置里检查".tl}: ${PageTranslationService.shownReason(status.message)}"
+                    : "${"这一页翻译失败".tl}: ${status.message ?? ""}",
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),

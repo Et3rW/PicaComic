@@ -16,11 +16,14 @@ import 'package:pica_comic/network/nhentai_network/nhentai_main_network.dart';
 import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/pages/picacg/comic_page.dart';
 import 'package:pica_comic/pages/reader/comic_reading_page.dart';
+import 'package:pica_comic/pages/settings/settings_page.dart';
 import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/io_tools.dart';
 import 'package:pica_comic/foundation/ui_mode.dart';
 import 'package:pica_comic/tools/pdf.dart';
+import 'package:pica_comic/network/download_recovery.dart' show downloadedItemHasChapters;
 import 'package:pica_comic/tools/tags_translation.dart';
+import 'package:pica_comic/pages/download_recovery_page.dart';
 import 'package:pica_comic/pages/downloading_page.dart';
 import 'package:pica_comic/pages/ehentai/eh_gallery_page.dart';
 import 'package:pica_comic/pages/hitomi/hitomi_comic_page.dart';
@@ -100,12 +103,14 @@ extension ReadComic on DownloadedItem {
         ),
       );
     } else if (comic.type == DownloadType.htmanga) {
-      var history =
-          await History.findOrCreate((comic as DownloadedHtComic).comic);
+      var htComic = (comic as DownloadedHtComic).comic;
+      var history = await History.findOrCreate(htComic);
       App.globalTo(
         () => ComicReadingPage.htmanga(
-          comic.comic.id,
-          comic.comic.title,
+          htComic.id,
+          htComic.title,
+          eps: htComic.chapters,
+          initialEp: htComic.hasChapters ? (ep ?? history.ep) : 1,
           initialPage: ep == null ? history.page : 0,
         ),
       );
@@ -257,12 +262,32 @@ class DownloadPage extends StatelessWidget {
               body: SmoothCustomScrollView(
                 slivers: [
                   buildAppbar(context, logic),
+                  if (DownloadManager().unavailablePath != null)
+                    SliverToBoxAdapter(
+                      child: buildUnavailablePath(
+                          context, DownloadManager().unavailablePath!),
+                    ),
                   buildComics(context, logic)
                 ],
               ),
             );
           }
         });
+  }
+
+  /// Says that the chosen download directory could not be found, so the
+  /// downloads in it are not listed; the setting itself is left alone.
+  Widget buildUnavailablePath(BuildContext context, String path) {
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      color: Theme.of(context).colorScheme.errorContainer,
+      child: ListTile(
+        leading: const Icon(Icons.folder_off_outlined),
+        title: Text("无法访问下载目录".tl),
+        subtitle: Text("${"暂时使用App数据目录, 原来的下载没有丢失. 这期间的新下载会存在App数据目录, 不会自动并入原来的目录. 请检查存储权限或存储卡后重启应用, 或点此重新选择下载目录".tl}\n$path"),
+        onTap: setDownloadFolder,
+      ),
+    );
   }
 
   Widget buildComics(BuildContext context, DownloadPageLogic logic) {
@@ -373,6 +398,11 @@ class DownloadPage extends StatelessWidget {
       showConfirmDialog(App.globalContext!, "缺少字体".tl,
           "需要下载字体文件(10.1MB), 是否继续?".tl, downloadFont);
     } else {
+      // A record whose chapters were all cleared has nothing to export.
+      if (comic.downloadedEps.isEmpty) {
+        showToast(message: "没有已下载的章节".tl);
+        return;
+      }
       bool canceled = false;
       var controller = showLoadingDialog(
         App.globalContext!,
@@ -381,12 +411,19 @@ class DownloadPage extends StatelessWidget {
       );
       var fileName = "${comic.name}.pdf";
       fileName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '');
-      await createPdfFromComicWithIsolate(
-          title: comic.name,
-          comicPath: "${downloadManager.path}/${downloadManager.getDirectory(comic.id)}",
-          savePath: "${App.cachePath}/$fileName",
-          chapters: comic.eps,
-          chapterIndexes: comic.downloadedEps);
+      try {
+        await createPdfFromComicWithIsolate(
+            title: comic.name,
+            comicPath: "${downloadManager.path}/${downloadManager.getDirectory(comic.id)}",
+            savePath: "${App.cachePath}/$fileName",
+            chapters: comic.eps,
+            chapterIndexes: comic.downloadedEps,
+            byChapter: downloadedItemHasChapters(comic));
+      } catch (e) {
+        if (!canceled) controller.close();
+        showToast(message: "${"导出失败".tl}: $e");
+        return;
+      }
       if (!canceled) {
         controller.close();
         await exportPdf("${App.cachePath}/$fileName");
@@ -798,7 +835,36 @@ class DownloadPage extends StatelessWidget {
               logic.update();
             },
           ),
-        )
+        ),
+      if (!logic.selecting && !logic.searchMode)
+        PopupMenuButton<String>(
+          tooltip: "更多".tl,
+          icon: const Icon(Icons.more_vert),
+          onSelected: (value) async {
+            if (value == 'recover') {
+              // It would scan the app folder in use for now, not the
+              // folder whose records are missing.
+              if (DownloadManager().unavailablePath != null) {
+                showToast(message: "请先处理无法访问的下载目录".tl);
+                return;
+              }
+              final recovered = await Navigator.of(context).push<bool>(
+                MaterialPageRoute(
+                  builder: (_) => const DownloadRecoveryPage(),
+                ),
+              );
+              if (recovered == true) {
+                logic.refresh();
+              }
+            }
+          },
+          itemBuilder: (context) => [
+            PopupMenuItem<String>(
+              value: 'recover',
+              child: Text("恢复下载记录".tl),
+            ),
+          ],
+        ),
     ];
   }
 

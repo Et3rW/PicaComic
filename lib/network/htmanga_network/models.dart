@@ -55,8 +55,27 @@ class HtComicInfo with HistoryMixin {
   final int uploadNum;
   final List<String> thumbnails;
 
-  const HtComicInfo(this.id, this.coverPath, this.name, this.category, this.pages, this.tags,
-      this.description, this.uploader, this.avatar, this.uploadNum, this.thumbnails);
+  /// Chapters for a collection (合集): `chapterAid -> chapterTitle`.
+  /// Null for an ordinary single-gallery comic.
+  final Map<String, String>? chapters;
+
+  const HtComicInfo(
+      this.id,
+      this.coverPath,
+      this.name,
+      this.category,
+      this.pages,
+      this.tags,
+      this.description,
+      this.uploader,
+      this.avatar,
+      this.uploadNum,
+      this.thumbnails,
+      {this.chapters});
+
+  bool get isCollection => chapters != null;
+
+  bool get hasChapters => chapters != null && chapters!.isNotEmpty;
 
   HtComicBrief toBrief() => HtComicBrief(name, "", coverPath, id, pages);
 
@@ -70,7 +89,8 @@ class HtComicInfo with HistoryMixin {
     "description": description,
     "uploader": uploader,
     "avatar": avatar,
-    "uploadNum": uploadNum
+    "uploadNum": uploadNum,
+    if (chapters != null) "chapters": chapters,
   };
 
   HtComicInfo.fromJson(Map<String, dynamic> json):
@@ -84,7 +104,10 @@ class HtComicInfo with HistoryMixin {
       uploader = json["uploader"],
       avatar = json["avatar"],
       uploadNum = json["uploadNum"],
-      thumbnails = [];
+      thumbnails = [],
+      chapters = json["chapters"] == null
+          ? null
+          : Map<String, String>.from(json["chapters"]);
 
   @override
   String get cover => coverPath;

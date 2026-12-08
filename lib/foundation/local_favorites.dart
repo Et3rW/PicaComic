@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pica_comic/base.dart';
 import 'package:pica_comic/comic_source/comic_source.dart';
 import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/foundation/history.dart';
 import 'package:pica_comic/foundation/image_manager.dart';
 import 'package:pica_comic/foundation/log.dart';
 import 'package:pica_comic/network/download.dart';
@@ -68,6 +69,37 @@ final class FavoriteType {
         (throw "Comic Source Not Found");
   }
 
+  ComicSource? get comicSourceOrNull {
+    if (key >= 0 && key <= 6) {
+      final sourceKey = comicType.name.toLowerCase();
+      return ComicSource.find(sourceKey);
+    }
+    return ComicSource.sources
+        .firstWhereOrNull((element) => element.intKey == key);
+  }
+
+  String get displayName {
+    final found = comicSourceOrNull;
+    if (found != null) {
+      return found.name;
+    }
+    if (key >= 0 && key <= 6) {
+      final sourceKey = comicType.name.toLowerCase();
+      final builtIn = ComicSource.builtIn
+          .firstWhereOrNull((element) => element.key == sourceKey);
+      if (builtIn != null) {
+        return builtIn.name;
+      }
+      return comicType.name;
+    }
+    final builtIn =
+        ComicSource.builtIn.firstWhereOrNull((element) => element.intKey == key);
+    if (builtIn != null) {
+      return builtIn.name;
+    }
+    return "**Unknown**";
+  }
+
   String get name {
     if (comicType != ComicType.other) {
       return comicType.name;
@@ -116,7 +148,7 @@ class FavoriteItem {
         ComicType.hitomi => RegExp(r"\d+(?=\.html)").hasMatch(target)
             ? "hitomi${RegExp(r"\d+(?=\.html)").firstMatch(target)?[0]}"
             : target,
-        ComicType.htManga => "ht$target",
+        ComicType.htManga => "Ht$target",
         ComicType.nhentai => "nhentai$target",
         _ => DownloadManager().generateId(type.comicSource.key, target)
       };
@@ -310,6 +342,8 @@ class LocalFavoritesManager {
   late Database _db;
   bool _dbOpen = false;
 
+  bool get isInitialized => _dbOpen;
+
   /// Incremented whenever marks or mark labels change.
   final ValueNotifier<int> marksVersion = ValueNotifier<int>(0);
   bool _marksCacheDirty = true;
@@ -317,6 +351,13 @@ class LocalFavoritesManager {
   Map<(String, int), ComicMarks> _cachedComicMarks =
       <(String, int), ComicMarks>{};
   Map<int, int> _cachedLabelCounts = <int, int>{};
+  Map<(String, int), _MarkedComicInfo> _cachedMarkInfo =
+      <(String, int), _MarkedComicInfo>{};
+
+  /// Counts how many times [backfillMarkedComicsInfo] actually scanned folders
+  /// or history (as opposed to returning early when nothing needed checking).
+  @visibleForTesting
+  int debugBackfillScanCount = 0;
 
   Future<void> init() async {
     if (_dbOpen) {
@@ -482,7 +523,8 @@ class LocalFavoritesManager {
           .map((element) => element["name"] as String)
           .toList();
       final folders = allTmpTables
-          .where((name) => !_isSystemTable(name))
+          .where((name) =>
+              !_isSystemTable(name) && !isLegacyMarkInfoTable(tmp_db, name))
           .toList();
       LogManager.addLog(LogLevel.info, "LocalFavoritesManager.readData",
           "read folders from local database $folders");
@@ -530,6 +572,7 @@ class LocalFavoritesManager {
         }
       }
       _mergeMarksFromDb(tmp_db, allTmpTables.toSet());
+      backfillMarkedComicsInfo(save: false, forceRecheck: true);
       LogManager.addLog(LogLevel.info, "LocalFavoritesManager",
           "skipped $skips comics, total ${res.length}");
       tmp_db.dispose();
@@ -753,6 +796,8 @@ class LocalFavoritesManager {
           '${comic.tags.join(',').toParam}', '${comic.coverPath.toParam}', '${comic.time.toParam}', ${minValue(folder) - 1});
       """);
     }
+    // A marked comic found nowhere else gets its name and cover from here.
+    refreshMarkInfoIfMarked(comic, save: false);
     updateUI();
     saveData();
     try {
@@ -1060,5 +1105,6 @@ class LocalFavoritesManager {
       set name = ?, author = ?, cover_path = ?, tags = ?
       where target == ? and type == ?;
     """, [comic.name, comic.author, comic.coverPath, comic.tags.join(","), comic.target, comic.type.key]);
+    refreshMarkInfoIfMarked(comic, save: false);
   }
 }

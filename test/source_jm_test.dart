@@ -74,6 +74,18 @@ void main() {
       expect(res.subData, 50);
     });
 
+    test('an album id opens that album', () async {
+      // The API answers an id search with the id only, not a result list.
+      serve('/search?', 'jm/search_redirect.json');
+      serve('/album?id=1490554', 'jm/album.json');
+      final res = await network.searchNew('JM1490554', 1, ComicsOrder.latest);
+      expect(res.errorMessage, isNull);
+      expect(res.data.map((c) => c.id), ['1490554']);
+      expect(res.data.single.name, '样本标题');
+      expect(res.data.single.author, '作者1');
+      expect(res.subData, 1);
+    });
+
     test('later pages add the page number', () async {
       await network.searchNew('touhou', 3, ComicsOrder.latest);
       expect(http.urls.last, endsWith('&o=${ComicsOrder.latest}&page=3'));

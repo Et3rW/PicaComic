@@ -61,6 +61,7 @@ void main() {
     tempDir = Directory.systemTemp.createTempSync('pica_net_fav_search_');
     App.dataPath = tempDir.path;
     appdata.settings[22] = '${tempDir.path}/download';
+    Directory('${tempDir.path}/download').createSync();
     appdata.settings[25] = '0';
     appdata.settings[44] = '0,1.0';
     appdata.settings[50] = 'cn';

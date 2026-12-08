@@ -12,6 +12,7 @@ Future<void> createPdfFromComic({
   required ByteData font,
   List<String>? chapters,
   List<int>? chapterIndexes,
+  bool? byChapter,
 }) async{
   final pdf = Document(
     theme: ThemeData(
@@ -42,15 +43,29 @@ Future<void> createPdfFromComic({
     },
   ));
 
-  bool multiChapters = !(File("$comicPath/0.jpg").existsSync()
+  // The record's chapters decide: a comic is read by chapter when every
+  // chapter it lists has its folder. Otherwise pages at the top win, even
+  // with a stray chapter folder from a download of the same gallery after it
+  // became a collection.
+  var chapterFoldersOk = chapterIndexes != null &&
+      chapterIndexes.isNotEmpty &&
+      chapterIndexes
+          .every((i) => Directory("$comicPath/${i + 1}").existsSync());
+  // The record's layout, when the caller knows it, decides alone.
+  bool multiChapters = byChapter ?? (chapterFoldersOk ||
+      !(File("$comicPath/0.jpg").existsSync()
       || File("$comicPath/0.png").existsSync()
       || File("$comicPath/0.webp").existsSync()
       || File("$comicPath/0.jpeg").existsSync()
-      || File("$comicPath/0.gif").existsSync());
+      || File("$comicPath/0.gif").existsSync()));
 
   void reorderFiles(List<FileSystemEntity> files) {
+    // Only pages, named by their index; not the hidden files a download
+    // writes before renaming them, nor anything else.
     files.removeWhere((element) =>
     element is! File ||
+        !RegExp(r"^(0|[1-9]\d*)$").hasMatch(
+            element.path.replaceAll('\\', '/').split('/').last.split('.').first) ||
         element.path.contains('info.json') ||
         element.path.contains('cover.jpg') ||
         element.path.contains('cover.png') ||
@@ -80,6 +95,7 @@ Future<void> createPdfFromComic({
   } else {
     for (int current = 0; current < chapterIndexes!.length; current++){
       var directory = Directory("$comicPath/${chapterIndexes[current]+1}");
+      if (!directory.existsSync()) continue;
       // add chapter title
       pdf.addPage(Page(
         build: (Context context) {
@@ -114,6 +130,7 @@ Future<void> createPdfFromComicWithIsolate({
   required String savePath,
   List<String>? chapters,
   List<int>? chapterIndexes,
+  bool? byChapter,
 }) async{
   var fontData = await _loadFont();
 
@@ -123,7 +140,8 @@ Future<void> createPdfFromComicWithIsolate({
     savePath: savePath,
     font: fontData,
     chapters: chapters,
-    chapterIndexes: chapterIndexes
+    chapterIndexes: chapterIndexes,
+    byChapter: byChapter
   ));
 }
 

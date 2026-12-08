@@ -200,7 +200,8 @@ class PreSearchPage extends StatelessWidget {
     if (canHandle(controller.text)) {
       suggestions.add(Pair("**URL**", TranslationType.other));
     } else {
-      var text = controller.text;
+      // An id is often pasted with spaces around it.
+      var text = controller.text.trim();
 
       for (var comicSource in ComicSource.sources) {
         if (comicSource.idMatcher?.hasMatch(text) ?? false) {
@@ -291,8 +292,12 @@ class PreSearchPage extends StatelessWidget {
     var widget = StateBuilder<PreSearchController>(
       id: 100,
       builder: (logic) {
+        // A trailing space ends a tag, but not a pasted id: the entry that
+        // opens the comic stays.
+        var opensComic = searchController.suggestions
+            .any((s) => s.left.startsWith("**") && s.left.endsWith("**"));
         if (controller.text.removeAllBlank.isEmpty ||
-            controller.text.endsWith(" ") ||
+            (controller.text.endsWith(" ") && !opensComic) ||
             searchController.suggestions.isEmpty) {
           return buildMainView(context, logic);
         } else {
@@ -440,7 +445,7 @@ class PreSearchPage extends StatelessWidget {
                 leading: const Icon(Icons.link),
                 title: Text("${"打开漫画".tl}: ${comicSource.name}"),
                 subtitle: Text(
-                  controller.text,
+                  controller.text.trim(),
                   maxLines: 1,
                   overflow: TextOverflow.fade,
                 ),
@@ -449,7 +454,7 @@ class PreSearchPage extends StatelessWidget {
                   context.to(
                     () => ComicPage(
                       sourceKey: key,
-                      id: controller.text,
+                      id: controller.text.trim(),
                     ),
                   );
                 },

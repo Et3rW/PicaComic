@@ -195,7 +195,10 @@ void main() {
       expect(events.last.data, page);
       final status = service.statusOf('comic/2/1')!;
       expect(status.state, PageTranslationState.failed);
-      expect(status.message, 'HTTP 401: Incorrect API key');
+      expect(status.message,
+          '${PageTranslationService.keyRejected}HTTP 401: Incorrect API key');
+      // A batch stops at once on it instead of failing every page.
+      expect(PageTranslationService.isKeyRejected(status.message), isTrue);
       expect(service.hasFailures, isTrue);
 
       // Nothing was kept, so fixing the key is enough to try again.
@@ -233,7 +236,7 @@ void main() {
       http.on('llm.example/v1/chat/completions', (_) => FakeResponse(
           '{"error":{"message":"Incorrect API key"}}', status: 401));
       expect(await service.translateInBackground(source(), 'comic/3/1'),
-          'HTTP 401: Incorrect API key');
+          '${PageTranslationService.keyRejected}HTTP 401: Incorrect API key');
 
       Stream<DownloadProgress> broken() async* {
         yield const DownloadProgress(0, 100, 'u', '');

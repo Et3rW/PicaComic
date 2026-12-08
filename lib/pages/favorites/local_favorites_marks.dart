@@ -409,8 +409,12 @@ class _ComicMarksDialogState extends State<ComicMarksDialog> {
     final text = _newLabelController.text;
     try {
       final created = LocalFavoritesManager().createMarkLabel(text);
-      LocalFavoritesManager()
-          .addLabelToComic(widget.comic.target, widget.comic.type, created.id);
+      LocalFavoritesManager().addLabelToComic(
+        widget.comic.target,
+        widget.comic.type,
+        created.id,
+        comic: widget.comic,
+      );
       _newLabelController.clear();
       setState(() {
         _errorText = null;
@@ -448,7 +452,9 @@ class _ComicMarksDialogState extends State<ComicMarksDialog> {
               ),
               const SizedBox(height: 4),
               Text(
-                widget.comic.name.replaceAll("\n", ""),
+                widget.comic.name.trim().isNotEmpty
+                    ? widget.comic.name.replaceAll("\n", "")
+                    : "${widget.comic.type.displayName} · ${widget.comic.target}",
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -472,7 +478,11 @@ class _ComicMarksDialogState extends State<ComicMarksDialog> {
                       onSelected: (_) {
                         if (marks.state != state) {
                           manager.setReadingState(
-                              widget.comic.target, widget.comic.type, state);
+                            widget.comic.target,
+                            widget.comic.type,
+                            state,
+                            comic: widget.comic,
+                          );
                           setState(() {});
                         }
                       },
@@ -503,11 +513,19 @@ class _ComicMarksDialogState extends State<ComicMarksDialog> {
                         selected: marks.hasLabel(label.id),
                         onSelected: (selected) {
                           if (selected) {
-                            manager.addLabelToComic(widget.comic.target,
-                                widget.comic.type, label.id);
+                            manager.addLabelToComic(
+                              widget.comic.target,
+                              widget.comic.type,
+                              label.id,
+                              comic: widget.comic,
+                            );
                           } else {
-                            manager.removeLabelFromComic(widget.comic.target,
-                                widget.comic.type, label.id);
+                            manager.removeLabelFromComic(
+                              widget.comic.target,
+                              widget.comic.type,
+                              label.id,
+                              comic: widget.comic,
+                            );
                           }
                           setState(() {});
                         },

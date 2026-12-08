@@ -599,6 +599,13 @@ class JmNetwork {
           continue;
         }
       }
+      // Searching an album id (also "JM123") returns no content, only the id
+      // to open, e.g. {"total": 1, "redirect_aid": 123, "content": []}.
+      final redirect = int.tryParse("${res.data["redirect_aid"]}");
+      if (comics.isEmpty && redirect != null && redirect > 0) {
+        final brief = await _albumBrief(redirect.toString());
+        if (brief != null) comics.add(brief);
+      }
       Future.delayed(const Duration(microseconds: 500), () {
         try {
           StateController.find<PreSearchController>().update();
@@ -611,15 +618,30 @@ class JmNetwork {
       //         ? 0
       //         : (int.parse(res.data["total"]) / res.data["content"].length)
       //             .ceil());
+      final perPage = (res.data["content"] as List).length;
       return Res(comics,
             subData: comics.isEmpty
                 ? 0
-                : ((res.data["total"] as num) / res.data["content"].length).ceil());
+                : perPage == 0
+                    ? 1
+                    : ((res.data["total"] as num) / perPage).ceil());
     } catch (e, s) {
       LogManager.addLog(LogLevel.error, "Data Analysis", "$e\n$s");
       Future.delayed(const Duration(microseconds: 500),
           () => StateController.find<PreSearchController>().update());
       return Res(null, errorMessage: e.toString());
+    }
+  }
+
+  /// The album [id] as a search result, or null when it cannot be loaded.
+  Future<JmComicBrief?> _albumBrief(String id) async {
+    try {
+      final info = await getComicInfo(id);
+      if (info.error) return null;
+      return JmComicBrief(info.data.id, info.data.author.join(' '),
+          info.data.name, info.data.description, []);
+    } catch (e) {
+      return null;
     }
   }
 
