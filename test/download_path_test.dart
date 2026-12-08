@@ -209,4 +209,30 @@ void main() {
     expect(res, isNot('ok'));
     expect(File('$appDir/download/001.jpg').existsSync(), isTrue);
   });
+
+  test('a folder that cannot be opened leaves the current one in use',
+      () async {
+    Directory(appDir).createSync(recursive: true);
+    writeDownloadDb(appDir);
+    await DownloadManager().init();
+    final broken = Directory('${root.path}/broken')..createSync();
+    File('${broken.path}/download.db').writeAsStringSync('not a database');
+    appdata.settings[22] = broken.path;
+
+    final res =
+        await DownloadManager().updatePath(broken.path, transform: false);
+    expect(res, isNot('ok'));
+    expect(DownloadManager().path, appDir);
+    expect(DownloadManager().isExists('jm1'), isTrue);
+  });
+
+  test('the new folder is remembered before the old one is emptied',
+      () async {
+    await DownloadManager().init();
+    final target = Directory('${root.path}/kept')..createSync();
+    appdata.settings[22] = target.path;
+    expect(await DownloadManager().updatePath(target.path), 'ok');
+    final saved = File('${App.dataPath}/settings').readAsStringSync();
+    expect(saved, contains(target.path));
+  });
 }

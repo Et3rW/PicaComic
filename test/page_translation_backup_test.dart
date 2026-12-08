@@ -182,6 +182,27 @@ void main() {
       expect(here.activeProvider?.key, 'secret-here');
     });
 
+    test('two copies of one service with their own keys stay two', () {
+      var here = TranslationSettings(File('${root.path}/d/settings.json'));
+      here.importJson({
+        'providers': [
+          claude.withId('a1').copyWith(key: 'k1').toJson(),
+          claude.withId('a2').copyWith(key: 'k2').toJson(),
+        ],
+        'active': 'a1',
+      });
+      expect(here.providers.map((p) => p.key), ['k1', 'k2']);
+
+      var withOne = deviceWithKey();
+      withOne.importJson({
+        'providers': [
+          claude.withId('a1').copyWith(key: 'k1').toJson(),
+          claude.withId('a2').copyWith(key: 'k2').toJson(),
+        ],
+      });
+      expect(withOne.providers.map((p) => p.key), ['k1', 'k2']);
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({

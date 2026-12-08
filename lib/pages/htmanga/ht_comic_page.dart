@@ -73,10 +73,9 @@ class HtComicPage extends BaseComicPage<HtComicInfo> {
     var downloaded = <int>[];
     if (DownloadManager().isExists(id)) {
       var downloadedComic = await DownloadManager().getComicOrNull(id);
-      // A download from before the gallery was a collection has no chapters.
-      if (downloadedComic is DownloadedHtComic &&
-          downloadedComic.comic.hasChapters) {
-        downloaded.addAll(downloadedComic.downloadedEps);
+      if (downloadedComic is DownloadedHtComic) {
+        downloaded.addAll(
+            stillDownloadedChapters(downloadedComic, data!.chapters!));
       }
     }
     final eps = data!.chapters!.values.toList();

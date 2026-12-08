@@ -54,8 +54,12 @@ Future<void> createPdfFromComic({
       || File("$comicPath/0.gif").existsSync());
 
   void reorderFiles(List<FileSystemEntity> files) {
+    // Only pages, named by their index; not the hidden files a download
+    // writes before renaming them, nor anything else.
     files.removeWhere((element) =>
     element is! File ||
+        !RegExp(r"^(0|[1-9]\d*)$").hasMatch(
+            element.path.replaceAll('\\', '/').split('/').last.split('.').first) ||
         element.path.contains('info.json') ||
         element.path.contains('cover.jpg') ||
         element.path.contains('cover.png') ||

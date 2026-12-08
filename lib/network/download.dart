@@ -155,8 +155,10 @@ class DownloadManager with _DownloadDb implements Listenable {
     if (newPath != "" && !_readable(newPath)) {
       return "无法访问该目录, 请检查存储权限".tl;
     }
+    var source = Directory(path!);
+    // Cleared once the new folder is in use and remembered.
+    Directory? toEmpty;
     if (transform) {
-      var source = Directory(path!);
       var destination =
           Directory(newPath == "" ? await _defaultPath() : newPath);
       if (_samePath(destination, source)) {
@@ -190,28 +192,45 @@ class DownloadManager with _DownloadDb implements Listenable {
           }
         } catch (e) {
           // Keep using the old directory, which is still complete.
-          _runInit = true;
-          await _getInfo();
-          await _initDb();
-          notifyListeners();
+          await _reopen(source);
           return e.toString();
         }
-        // The copy is complete, so the new directory is used even if some
-        // old files cannot be removed.
-        for (var i in source.listSync()) {
-          try {
-            await i.delete(recursive: true);
-          } catch (e) {
-            Log.error("IO", "Failed to delete ${i.path} after moving: $e");
-          }
-        }
+        toEmpty = source;
       }
     }
 
     _close();
-    await init();
+    try {
+      await init();
+    } catch (e) {
+      Log.error("IO", "Failed to open the download folder $newPath: $e");
+      await _reopen(source);
+      return e.toString();
+    }
+    // Remembered before the old folder is emptied: if the app is closed
+    // meanwhile, it opens the new folder, which is complete.
+    await appdata.updateSettings(false);
+    if (toEmpty != null) {
+      for (var i in toEmpty.listSync()) {
+        try {
+          await i.delete(recursive: true);
+        } catch (e) {
+          Log.error("IO", "Failed to delete ${i.path} after moving: $e");
+        }
+      }
+    }
     notifyListeners();
     return "ok";
+  }
+
+  /// Goes back to [dir], the folder in use before a move that failed.
+  Future<void> _reopen(Directory dir) async {
+    _close();
+    path = dir.path;
+    _runInit = true;
+    await _getInfo();
+    await _initDb();
+    notifyListeners();
   }
 
   /// Lets go of the current directory without touching its files: the

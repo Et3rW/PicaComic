@@ -185,6 +185,14 @@ void main() {
     expect(chapterImages, isNotEmpty,
         reason: 'no images for chapter $chapterAid of collection ${collection.id}');
     await expectLoads(ImageManager().getImage(chapterImages.first));
+
+    // A chapter is also a gallery of its own; opened by itself it must show
+    // its pages, not be taken for the collection it belongs to.
+    final chapterInfo =
+        need(await network.getComicInfo(chapterAid), 'collection chapter info');
+    expect(chapterInfo.isCollection, isFalse,
+        reason: 'chapter $chapterAid of collection ${collection.id} '
+            'was read as a collection');
   });
 
   source('hitomi', () async {

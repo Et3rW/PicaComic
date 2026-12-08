@@ -80,14 +80,37 @@ class TranslationSettings extends ChangeNotifier {
         'prompt': _prompt,
       };
 
-  /// Where [provider] is in the list: the entry with its id, or else the same
-  /// service added separately on another device (ids are creation times, so
-  /// they differ between devices).
-  int _indexOf(TranslatorProvider provider) {
-    var index = _providers.indexWhere((p) => p.id == provider.id);
-    if (index >= 0) return index;
-    return _providers.indexWhere((p) => p.sameService(provider));
+  /// For each of [incoming], where it is in the list: the entry with its id,
+  /// or else the same service added separately on another device (ids are
+  /// creation times, so they differ between devices). Each entry here is
+  /// taken by one at most, ids first, so two copies of one service (two
+  /// keys, say) stay two. Unmatched ones are left out of the result.
+  Map<int, int> _match(List<TranslatorProvider> incoming) {
+    var result = <int, int>{};
+    var taken = <int>{};
+    for (var i = 0; i < incoming.length; i++) {
+      var index = _providers.indexWhere((p) => p.id == incoming[i].id);
+      if (index >= 0 && taken.add(index)) result[i] = index;
+    }
+    for (var i = 0; i < incoming.length; i++) {
+      if (result.containsKey(i)) continue;
+      for (var index = 0; index < _providers.length; index++) {
+        if (!taken.contains(index) &&
+            _providers[index].sameService(incoming[i])) {
+          taken.add(index);
+          result[i] = index;
+          break;
+        }
+      }
+    }
+    return result;
   }
+
+  static List<TranslatorProvider> _providersIn(Map json) => [
+        if (json['providers'] is List)
+          for (var item in json['providers'] as List)
+            if (TranslatorProvider.fromJson(item) case var p?) p,
+      ];
 
   static bool _lacksKey(TranslatorProvider p) =>
       p.kind != TranslatorKind.google && p.key.trim().isEmpty;
@@ -124,25 +147,25 @@ class TranslationSettings extends ChangeNotifier {
       if (json['prompt'] is String) _prompt = json['prompt'] as String;
       // Ids of the backup's services that are known here under another id.
       var localIds = <String, String>{};
-      if (json['providers'] is List) {
-        for (var item in json['providers'] as List) {
-          var provider = TranslatorProvider.fromJson(item);
-          if (provider == null) continue;
-          if (!importKeys) {
-            provider = provider.copyWith(key: '');
-          }
-          var index = _indexOf(provider);
-          if (index < 0) {
-            _providers.add(provider);
-            continue;
-          }
-          var local = _providers[index];
-          localIds[provider.id] = local.id;
-          if (provider.key.isEmpty) {
-            provider = provider.copyWith(key: local.key);
-          }
-          _providers[index] = provider.withId(local.id);
+      var incoming = _providersIn(json);
+      // Matched against the entries from before this import only.
+      var matches = _match(incoming);
+      for (var i = 0; i < incoming.length; i++) {
+        var provider = incoming[i];
+        if (!importKeys) {
+          provider = provider.copyWith(key: '');
         }
+        var index = matches[i];
+        if (index == null) {
+          _providers.add(provider);
+          continue;
+        }
+        var local = _providers[index];
+        localIds[provider.id] = local.id;
+        if (provider.key.isEmpty) {
+          provider = provider.copyWith(key: local.key);
+        }
+        _providers[index] = provider.withId(local.id);
       }
       var active = json['active'];
       if (active is String) {
@@ -158,15 +181,12 @@ class TranslationSettings extends ChangeNotifier {
       }
       _dropKeylessCopies();
     } else if (importKeys) {
-      if (json['providers'] is List) {
-        for (var item in json['providers'] as List) {
-          var provider = TranslatorProvider.fromJson(item);
-          if (provider == null || provider.key.isEmpty) continue;
-          var index = _indexOf(provider);
-          if (index >= 0) {
-            _providers[index] = _providers[index].copyWith(key: provider.key);
-          }
-        }
+      var incoming = _providersIn(json);
+      var matches = _match(incoming);
+      for (var i = 0; i < incoming.length; i++) {
+        var index = matches[i];
+        if (incoming[i].key.isEmpty || index == null) continue;
+        _providers[index] = _providers[index].copyWith(key: incoming[i].key);
       }
     }
     _save();

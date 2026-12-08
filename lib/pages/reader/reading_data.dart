@@ -21,6 +21,12 @@ abstract class ReadingData {
 
   List<int> downloadedEps = [];
 
+  bool _downloadedEpsLoaded = false;
+
+  /// The chapters of the download, read once when the first chapter loads.
+  Future<List<int>> loadDownloadedEps() async =>
+      (await DownloadManager().getComicOrNull(downloadId))!.downloadedEps;
+
   String get favoriteId => id;
 
   FavoriteType get favoriteType;
@@ -30,8 +36,9 @@ abstract class ReadingData {
   }
 
   Future<Res<List<String>>> loadEp(int ep) async {
-    if(downloaded && downloadedEps.isEmpty){
-      downloadedEps = (await DownloadManager().getComicOrNull(downloadId))!.downloadedEps;
+    if (downloaded && !_downloadedEpsLoaded) {
+      downloadedEps = await loadDownloadedEps();
+      _downloadedEpsLoaded = true;
     }
     if (downloaded && checkEpDownloaded(ep)){
       int length;
@@ -311,6 +318,15 @@ class HtReadingData extends ReadingData {
 
   @override
   String get downloadId => "Ht$id";
+
+  @override
+  Future<List<int>> loadDownloadedEps() async {
+    var record = await DownloadManager().getComicOrNull(downloadId);
+    if (hasEp && record is DownloadedHtComic) {
+      return stillDownloadedChapters(record, eps!);
+    }
+    return record!.downloadedEps;
+  }
 
   /// Whether the download is laid out as this reading expects. A gallery
   /// downloaded before it was shown as a collection has no chapter folders,

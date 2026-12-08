@@ -94,4 +94,31 @@ void main() {
     final item = await task.toDownloadedItem();
     expect(item.downloadedEps, [1]);
   });
+
+  test('chapters that moved since the download are not read from disk',
+      () async {
+    const before = HtComicInfo('7', '', 'e', '', 3, {}, '', '', '', 0, [],
+        chapters: {'71': 'A', '72': 'B', '73': 'C'});
+    final record = DownloadedHtComic(before, 1.0, [0, 1, 2]);
+    // The site removed B: C is now second, where B's folder is.
+    expect(stillDownloadedChapters(record, {'71': 'A', '73': 'C'}), [0]);
+    // A chapter added at the end keeps the others in place.
+    expect(stillDownloadedChapters(record, {...before.chapters!, '74': 'D'}),
+        [0, 1, 2]);
+
+    final dm = DownloadManager();
+    expect(dm.addRecoveredDownload(record, 'e'), isTrue);
+    for (final ep in [1, 2, 3]) {
+      Directory('${dm.path}/e/$ep').createSync(recursive: true);
+    }
+    final data = HtReadingData('e', '7', eps: {'71': 'A', '73': 'C'});
+    expect(await data.loadDownloadedEps(), [0]);
+
+    const after = HtComicInfo('7', '', 'e', '', 2, {}, '', '', '', 0, [],
+        chapters: {'71': 'A', '73': 'C'});
+    final task = DownloadingHtComic(after, () {}, () {}, () async {}, 'Ht7',
+        downloadEps: [1])
+      ..directory = 'e';
+    expect((await task.toDownloadedItem()).downloadedEps, [0, 1]);
+  });
 }

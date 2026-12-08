@@ -7,6 +7,23 @@ import 'package:pica_comic/network/download_model.dart';
 import '../../foundation/image_manager.dart';
 import '../../tools/io_tools.dart';
 
+/// The chapters of [record] that are still downloaded for the collection
+/// as it is now listed in [chapters]. Chapter folders are named by position,
+/// so a position counts only while the same chapter (by its aid) is there in
+/// both lists; the site may have removed or inserted chapters since.
+List<int> stillDownloadedChapters(
+    DownloadedHtComic record, Map<String, String> chapters) {
+  // A download from before the gallery was a collection has no chapters.
+  if (!record.comic.hasChapters) return [];
+  var before = record.comic.chapters!.keys.toList();
+  var now = chapters.keys.toList();
+  return [
+    for (var i in record.downloadedEps)
+      if (i >= 0 && i < before.length && i < now.length && before[i] == now[i])
+        i,
+  ];
+}
+
 class DownloadedHtComic extends DownloadedItem {
   DownloadedHtComic(this.comic, this.size, [List<int>? downloadedChapters])
       : downloadedChapters = downloadedChapters ??
@@ -173,9 +190,8 @@ class DownloadingHtComic extends DownloadingItem {
     var previous = <int>[];
     if (DownloadManager().isExists(id)) {
       var existing = await DownloadManager().getComicOrNull(id);
-      // A download from before the gallery was a collection has no chapters.
-      if (existing is DownloadedHtComic && existing.comic.hasChapters) {
-        previous = existing.downloadedEps;
+      if (existing is DownloadedHtComic) {
+        previous = stillDownloadedChapters(existing, comic.chapters!);
       }
     }
     var eps = _downloadEps ??
