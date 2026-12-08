@@ -198,7 +198,9 @@ class DownloadManager with _DownloadDb implements Listenable {
         _close();
         // What was there before, so a failed copy takes back only its own.
         var before = <String>{};
-        var dbWasThere = false;
+        // Set once the copied database is in place; an empty one that was
+        // there before is replaced by then, and holds nothing to keep.
+        var dbWritten = false;
         // Take back the folders copied so far, so that trying again does
         // not find them in the way; never one that was there before.
         takeBack = () {
@@ -213,7 +215,7 @@ class DownloadManager with _DownloadDb implements Listenable {
               } catch (_) {}
             }
             var db = File("${destination.path}${pathSep}download.db");
-            if (!dbWasThere && db.existsSync()) db.deleteSync();
+            if (dbWritten && db.existsSync()) db.deleteSync();
           } catch (e) {
             Log.error("IO", "Failed to take back a partial move: $e");
           }
@@ -224,8 +226,6 @@ class DownloadManager with _DownloadDb implements Listenable {
               for (var e in destination.listSync())
                 if (e is Directory) e.name.toLowerCase(),
             };
-            dbWasThere =
-                File("${destination.path}${pathSep}download.db").existsSync();
           }
           await destination.create(recursive: true);
           // The records go last, the database renamed into place: a copy
@@ -241,6 +241,7 @@ class DownloadManager with _DownloadDb implements Listenable {
             try {
               db.copySync(part.path);
               part.renameSync("${destination.path}${pathSep}download.db");
+              dbWritten = true;
             } catch (_) {
               if (part.existsSync()) part.deleteSync();
               rethrow;
@@ -403,8 +404,12 @@ class DownloadManager with _DownloadDb implements Listenable {
     // its own rules on case (Android's shared storage ignores it, say).
     if (!parent.existsSync()) return false;
     var ancestor = Directory(base);
-    // The folder itself is not inside itself.
-    if (rest.isEmpty) ancestor = ancestor.parent;
+    // The folder itself is not inside itself, nor is the root.
+    if (rest.isEmpty) {
+      var up = ancestor.parent;
+      if (up.path == ancestor.path) return false;
+      ancestor = up;
+    }
     while (true) {
       try {
         if (FileSystemEntity.identicalSync(ancestor.path, parent.path)) {

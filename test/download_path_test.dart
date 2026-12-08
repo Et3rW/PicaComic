@@ -345,4 +345,9 @@ void main() {
             Directory('//nas/comics/dl/../../x'), share),
         isFalse);
   });
+
+  test('the root is not inside itself', () {
+    expect(DownloadManager.isInsideForTest(Directory('/'), Directory('/')),
+        isFalse);
+  });
 }
