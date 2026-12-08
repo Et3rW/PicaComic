@@ -21,6 +21,7 @@ import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/io_tools.dart';
 import 'package:pica_comic/foundation/ui_mode.dart';
 import 'package:pica_comic/tools/pdf.dart';
+import 'package:pica_comic/network/download_recovery.dart' show downloadedItemHasChapters;
 import 'package:pica_comic/tools/tags_translation.dart';
 import 'package:pica_comic/pages/download_recovery_page.dart';
 import 'package:pica_comic/pages/downloading_page.dart';
@@ -411,7 +412,8 @@ class DownloadPage extends StatelessWidget {
             comicPath: "${downloadManager.path}/${downloadManager.getDirectory(comic.id)}",
             savePath: "${App.cachePath}/$fileName",
             chapters: comic.eps,
-            chapterIndexes: comic.downloadedEps);
+            chapterIndexes: comic.downloadedEps,
+            byChapter: downloadedItemHasChapters(comic));
       } catch (e) {
         if (!canceled) controller.close();
         showToast(message: "${"导出失败".tl}: $e");

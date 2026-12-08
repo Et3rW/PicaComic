@@ -12,6 +12,7 @@ Future<void> createPdfFromComic({
   required ByteData font,
   List<String>? chapters,
   List<int>? chapterIndexes,
+  bool? byChapter,
 }) async{
   final pdf = Document(
     theme: ThemeData(
@@ -50,12 +51,13 @@ Future<void> createPdfFromComic({
       chapterIndexes.isNotEmpty &&
       chapterIndexes
           .every((i) => Directory("$comicPath/${i + 1}").existsSync());
-  bool multiChapters = chapterFoldersOk ||
+  // The record's layout, when the caller knows it, decides alone.
+  bool multiChapters = byChapter ?? (chapterFoldersOk ||
       !(File("$comicPath/0.jpg").existsSync()
       || File("$comicPath/0.png").existsSync()
       || File("$comicPath/0.webp").existsSync()
       || File("$comicPath/0.jpeg").existsSync()
-      || File("$comicPath/0.gif").existsSync());
+      || File("$comicPath/0.gif").existsSync()));
 
   void reorderFiles(List<FileSystemEntity> files) {
     // Only pages, named by their index; not the hidden files a download
@@ -128,6 +130,7 @@ Future<void> createPdfFromComicWithIsolate({
   required String savePath,
   List<String>? chapters,
   List<int>? chapterIndexes,
+  bool? byChapter,
 }) async{
   var fontData = await _loadFont();
 
@@ -137,7 +140,8 @@ Future<void> createPdfFromComicWithIsolate({
     savePath: savePath,
     font: fontData,
     chapters: chapters,
-    chapterIndexes: chapterIndexes
+    chapterIndexes: chapterIndexes,
+    byChapter: byChapter
   ));
 }
 

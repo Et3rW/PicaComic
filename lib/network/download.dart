@@ -182,14 +182,24 @@ class DownloadManager with _DownloadDb implements Listenable {
         _close();
         try {
           await destination.create(recursive: true);
-          // The records go last: a copy that stops halfway leaves no
-          // database there, so the move can simply be tried again.
+          // The records go last, the database renamed into place: a copy
+          // that stops halfway leaves no database there, so the move can
+          // simply be tried again.
           const records = {"download.db", "newDownload.json"};
           await copyDirectory(source, destination, skip: records);
-          for (var name in records) {
-            var file = File("${source.path}$pathSep$name");
-            if (file.existsSync()) {
-              file.copySync("${destination.path}$pathSep$name");
+          var queue = File("${source.path}${pathSep}newDownload.json");
+          if (queue.existsSync()) {
+            queue.copySync("${destination.path}${pathSep}newDownload.json");
+          }
+          var db = File("${source.path}${pathSep}download.db");
+          if (db.existsSync()) {
+            var part = File("${destination.path}$pathSep.download.db.part");
+            try {
+              db.copySync(part.path);
+              part.renameSync("${destination.path}${pathSep}download.db");
+            } catch (_) {
+              if (part.existsSync()) part.deleteSync();
+              rethrow;
             }
           }
         } catch (e) {
@@ -209,10 +219,17 @@ class DownloadManager with _DownloadDb implements Listenable {
       await _reopen(source, wasUnavailable);
       return e.toString();
     }
+    // init falls back to the app folder when the chosen one cannot be read,
+    // which may have happened since the check above.
+    if (newPath != "" && unavailablePath != null) {
+      await _reopen(source, wasUnavailable);
+      return "无法访问该目录, 请检查存储权限".tl;
+    }
     // Remembered before the old folder is emptied: if the app is closed
     // meanwhile, it opens the new folder, which is complete.
     await appdata.updateSettings(false);
-    if (toEmpty != null) {
+    // Never the folder now in use.
+    if (toEmpty != null && !_samePath(toEmpty, Directory(path!))) {
       for (var i in toEmpty.listSync()) {
         try {
           await i.delete(recursive: true);

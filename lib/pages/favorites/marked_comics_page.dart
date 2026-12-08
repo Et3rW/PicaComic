@@ -74,7 +74,8 @@ class _MarkedComicsPageState extends State<MarkedComicsPage> {
       () => ComicPage(
         sourceKey: source.key,
         id: item.target,
-        cover: item.coverPath.isNotEmpty ? item.coverPath : null,
+        // A cover of a download is not an address to fetch.
+        cover: item.coverPath.startsWith("http") ? item.coverPath : null,
       ),
     );
   }

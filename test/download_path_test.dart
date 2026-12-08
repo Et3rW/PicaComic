@@ -84,6 +84,8 @@ void main() {
     final target = Directory('${root.path}/new')..createSync();
     // An empty database from an earlier fallback may be replaced.
     writeDownloadDb(target.path, withComic: false);
+    // As the settings page does before moving.
+    appdata.settings[22] = target.path;
 
     final res = await DownloadManager().updatePath(target.path);
     expect(res, 'ok');

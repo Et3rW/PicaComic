@@ -592,7 +592,8 @@ String? _validateChapterLayout(
   return null;
 }
 
-bool _downloadedItemHasChapters(DownloadedItem item) {
+/// Whether [item] keeps its pages in chapter folders named from 1.
+bool downloadedItemHasChapters(DownloadedItem item) {
   if (item is DownloadedComic || item is DownloadedJmComic) {
     return true;
   }
@@ -609,7 +610,7 @@ String? _validateRecoveredItemLayout(
   UnlinkedDownloadFolder folder,
   DownloadedItem item,
 ) {
-  final comicHasChapters = _downloadedItemHasChapters(item);
+  final comicHasChapters = downloadedItemHasChapters(item);
   final layoutError = _validateChapterLayout(
     folder,
     comicHasChapters: comicHasChapters,
@@ -830,7 +831,7 @@ class DownloadRecoveryService {
       );
     }
 
-    final validChapterNums = _downloadedItemHasChapters(item)
+    final validChapterNums = downloadedItemHasChapters(item)
         ? item.downloadedEps.map((i) => i + 1).toList()
         : null;
     final firstImage = _findFirstImageFile(

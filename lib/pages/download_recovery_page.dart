@@ -976,11 +976,8 @@ class _CandidateCover extends StatelessWidget {
       case 'nhentai':
         return const {'User-Agent': webUA};
       default:
-        final source = ComicSource.find(sourceKey);
-        final config = source?.getThumbnailLoadingConfig?.call(candidate.cover);
-        if (config != null && config['headers'] is Map) {
-          return Map<String, String>.from(config['headers'] as Map);
-        }
+        // A source of the user's: its loading config is asked by the image
+        // loader, which catches what the source's script throws.
         return null;
     }
   }
