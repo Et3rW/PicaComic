@@ -146,5 +146,7 @@ void main() {
     await task.getLinks();
     expect(Directory('${dm.path}/f/1').existsSync(), isFalse);
     expect(File('${dm.path}/f/2/0.jpg').existsSync(), isTrue);
+    // The record no longer lists the folder that was cleared.
+    expect((await dm.getComicOrNull('Ht8'))!.downloadedEps, [1]);
   });
 }

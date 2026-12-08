@@ -1030,6 +1030,10 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
       }
     }
 
+    // Not found is only final once the history was looked at too; it may
+    // still be loading at startup.
+    final historyChecked = histories != null || HistoryManager().isInitialized;
+
     var updatedCount = 0;
     var markedCheckedAny = false;
     _runInTransaction(() {
@@ -1078,7 +1082,7 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
               continue;
             }
           }
-          if (existing == null || !existing.infoChecked) {
+          if (historyChecked && (existing == null || !existing.infoChecked)) {
             markCheckedStmt.execute([key.$1, key.$2]);
             markedCheckedAny = true;
           }

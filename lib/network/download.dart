@@ -889,6 +889,16 @@ abstract mixin class _DownloadDb {
     ''');
   }
 
+  /// Writes [item] over its record, keeping its folder and time.
+  void rewriteRecord(DownloadedItem item) {
+    var row = _db!.select(
+        'select directory, time from download where id = ?', [item.id]);
+    if (row.isEmpty) return;
+    _DownloadDb._cache.remove(item.id);
+    _addToDb(item, row.first['directory'] as String,
+        DateTime.fromMillisecondsSinceEpoch(row.first['time'] as int));
+  }
+
   void _addToDb(DownloadedItem item, String directory, [DateTime? time]) {
     _db!.execute('''
       insert or replace into download

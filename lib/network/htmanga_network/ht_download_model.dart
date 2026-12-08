@@ -134,22 +134,37 @@ class DownloadingHtComic extends DownloadingItem {
 
   /// Folders of [eps] still holding another chapter: the site removed or
   /// inserted chapters since they were downloaded, so their pages would mix
-  /// with the new ones. Chapters still in place are kept. Only on a fresh
-  /// start; a resumed task has its links already.
-  Future<void> _clearStaleChapterFolders(List<int> eps) async {
+  /// with the new ones. Chapters still in place are kept. Called once the
+  /// links are in hand, so a failed start deletes nothing; the record drops
+  /// the cleared chapters at the same time, so it never lists a folder that
+  /// is gone. A resumed task has its links already and clears nothing.
+  Future<void> _clearStaleChapterFolders(Iterable<int> eps) async {
     // Set when the task starts; without it there is no folder yet.
     if (directory == null) return;
+    var dm = DownloadManager();
+    DownloadedHtComic? existing;
     var kept = <int>[];
-    if (DownloadManager().isExists(id)) {
-      var existing = await DownloadManager().getComicOrNull(id);
-      if (existing is DownloadedHtComic) {
-        kept = stillDownloadedChapters(existing, comic.chapters!);
+    if (dm.isExists(id)) {
+      var record = await dm.getComicOrNull(id);
+      if (record is DownloadedHtComic) {
+        existing = record;
+        kept = stillDownloadedChapters(record, comic.chapters!);
       }
     }
+    var cleared = <int>{};
     for (var i in eps) {
       if (kept.contains(i)) continue;
       var folder = Directory("$path/${i + 1}");
-      if (await folder.exists()) await folder.delete(recursive: true);
+      if (await folder.exists()) {
+        await folder.delete(recursive: true);
+        cleared.add(i);
+      }
+    }
+    if (existing != null && cleared.isNotEmpty) {
+      existing.downloadedChapters = existing.downloadedChapters
+          .where((i) => !cleared.contains(i))
+          .toList();
+      dm.rewriteRecord(existing);
     }
   }
 
@@ -161,7 +176,6 @@ class DownloadingHtComic extends DownloadingItem {
     }
     var eps = _downloadEps ??
         List.generate(comic.chapters!.length, (index) => index);
-    await _clearStaleChapterFolders(eps);
     var res = <int, List<String>>{};
     var futures = <Future>[];
     for (var i in eps) {
@@ -174,6 +188,7 @@ class DownloadingHtComic extends DownloadingItem {
       }
     }
     await Future.wait(futures);
+    await _clearStaleChapterFolders(res.keys.map((ep) => ep - 1));
     return res;
   }
 

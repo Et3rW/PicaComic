@@ -112,8 +112,27 @@ class TranslationSettings extends ChangeNotifier {
             if (TranslatorProvider.fromJson(item) case var p?) p,
       ];
 
+  /// A service without its key: a copy left by an import, which would fail
+  /// with 401. Google needs none, nor does a model served on this machine
+  /// or the local network (Ollama, LM Studio).
   static bool _lacksKey(TranslatorProvider p) =>
-      p.kind != TranslatorKind.google && p.key.trim().isEmpty;
+      p.kind != TranslatorKind.google &&
+      p.key.trim().isEmpty &&
+      !(p.kind == TranslatorKind.openai && _isLocal(p.url));
+
+  static bool _isLocal(String url) {
+    var host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+    if (host == 'localhost' || host == '::1' || host.endsWith('.local')) {
+      return true;
+    }
+    var parts = host.split('.').map(int.tryParse).toList();
+    if (parts.length != 4 || parts.contains(null)) return false;
+    var a = parts[0]!, b = parts[1]!;
+    return a == 127 ||
+        a == 10 ||
+        (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31);
+  }
 
   /// Removes services that are a keyless copy of another entry with a key,
   /// left behind by imports from before services were matched this way.
@@ -172,6 +191,14 @@ class TranslationSettings extends ChangeNotifier {
         var next = _providers
             .where((p) => p.id == (localIds[active] ?? active))
             .firstOrNull;
+        // A keyless copy stands for the same service with its key here.
+        if (next != null && _lacksKey(next)) {
+          var target = next;
+          next = _providers
+                  .where((p) => !_lacksKey(p) && p.sameService(target))
+                  .firstOrNull ??
+              next;
+        }
         // Never trade a service that has its key for a copy without one.
         var current = activeProvider;
         if (next != null &&

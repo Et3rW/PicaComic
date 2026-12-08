@@ -139,8 +139,16 @@ class SetDownloadFolderDialog extends StatefulWidget {
 }
 
 class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
-  final controller = TextEditingController();
+  // The path in use, so submitting unchanged reopens it rather than clearing
+  // it to the app folder.
+  final controller = TextEditingController(text: appdata.settings[22]);
   String current = appdata.settings[22];
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
   bool transform = true;
 
   /// A move in progress; a second tap would copy again.
@@ -156,7 +164,12 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
         showToast(message: "正在复制文件".tl);
         await Future.delayed(const Duration(milliseconds: 200));
       }
-      var res = await downloadManager.updatePath(newPath, transform: transform);
+      String res;
+      try {
+        res = await downloadManager.updatePath(newPath, transform: transform);
+      } catch (e) {
+        res = e.toString();
+      }
       if (res == "ok") {
         hideAllMessages();
         // Only this dialog, and only if it is still there.
@@ -227,7 +240,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                 ),
                 Center(
                   child: FilledButton(
-                    onPressed: () async {
+                    onPressed: _busy ? null : () async {
                       // The same path again reopens it once it is back.
                       if (controller.text == appdata.settings[22] &&
                           DownloadManager().unavailablePath == null) {
@@ -279,11 +292,13 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   child: ListTile(
                     title: Text("允许储存权限".tl),
                     subtitle: Text("需要储存权限以选取任意目录".tl),
-                    onTap: () {
-                      const MethodChannel("pica_comic/settings")
-                          .invokeMethod("files");
-                      App.globalBack();
-                    },
+                    onTap: _busy
+                        ? null
+                        : () {
+                            const MethodChannel("pica_comic/settings")
+                                .invokeMethod("files");
+                            App.globalBack();
+                          },
                   ),
                 ),
                 Padding(
@@ -321,7 +336,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   child: Center(
                     child: FilledButton(
                       child: Text("确认".tl),
-                      onPressed: () async {
+                      onPressed: _busy ? null : () async {
                         if (appdata.settings[22] != current ||
                             DownloadManager().unavailablePath != null) {
                           await _apply(current);

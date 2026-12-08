@@ -486,6 +486,9 @@ class MarkedComicTile extends ComicTile {
         height: double.infinity,
         width: double.infinity,
         filterQuality: FilterQuality.medium,
+        errorBuilder: (context, _, __) => const Center(
+          child: Icon(Icons.menu_book_outlined, size: 28),
+        ),
       );
     }
     // A cover from a download that has been deleted cannot be fetched.

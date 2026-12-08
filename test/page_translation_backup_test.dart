@@ -220,6 +220,23 @@ void main() {
       expect(here.providers.single.key, 'sk-1');
     });
 
+    test('a local model needs no key to become active', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [
+          const TranslatorProvider(
+                  id: 'ollama',
+                  name: 'Ollama',
+                  kind: TranslatorKind.openai,
+                  url: 'http://localhost:11434/v1',
+                  model: 'qwen')
+              .toJson()
+        ],
+        'active': 'ollama',
+      });
+      expect(here.activeProvider?.id, 'ollama');
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({
