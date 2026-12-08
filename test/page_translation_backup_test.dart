@@ -250,6 +250,31 @@ void main() {
       expect(here.activeProvider?.key, 'new-key');
     });
 
+    test('on an empty install the choice in the backup stands in any order', () {
+      for (final order in [
+        ['g1', 'o1'],
+        ['o1', 'g1'],
+      ]) {
+        final providers = {
+          'g1': const TranslatorProvider(
+              id: 'g1', name: 'Google', kind: TranslatorKind.google),
+          'o1': const TranslatorProvider(
+              id: 'o1',
+              name: 'Cloud',
+              kind: TranslatorKind.openai,
+              url: 'https://api.example.com/v1',
+              model: 'm'),
+        };
+        var fresh = TranslationSettings(
+            File('${root.path}/fresh-${order.join()}/settings.json'));
+        fresh.importJson({
+          'providers': [for (final id in order) providers[id]!.toJson()],
+          'active': 'o1',
+        }, importKeys: false);
+        expect(fresh.activeProvider?.id, 'o1', reason: order.join(','));
+      }
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({

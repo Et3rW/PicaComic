@@ -173,6 +173,9 @@ class TranslationSettings extends ChangeNotifier {
         _targetCode = TargetLanguage.of(json['target'] as String).code;
       }
       if (json['prompt'] is String) _prompt = json['prompt'] as String;
+      // The service in use here before this import: with none, the backup's
+      // own choice stands, whatever order its services come in.
+      var current = _activeId == null ? null : activeProvider;
       // Ids of the backup's services that are known here under another id.
       var localIds = <String, String>{};
       var incoming = _providersIn(json);
@@ -209,7 +212,9 @@ class TranslationSettings extends ChangeNotifier {
               next;
         }
         // Never trade a service that has its key for a copy without one.
-        var current = activeProvider;
+        if (current != null) {
+          current = _providers.where((p) => p.id == current!.id).firstOrNull;
+        }
         if (next != null &&
             !(_lacksKey(next) && current != null && !_lacksKey(current))) {
           _activeId = next.id;

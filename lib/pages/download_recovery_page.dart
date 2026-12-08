@@ -435,7 +435,11 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
     }
   }
 
+  /// A record being written: the page stays, and no second one starts.
+  bool _recovering = false;
+
   Future<void> _confirmAndRecover(RecoveryCandidate candidate) async {
+    if (_recovering) return;
     if (!candidate.isSupported) {
       showToast(message: "该漫画源暂不支持恢复".tl);
       return;
@@ -463,8 +467,9 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted || _recovering) return;
 
+    setState(() => _recovering = true);
     var canceled = false;
     final loading = showLoadingDialog(
       context,
@@ -486,6 +491,7 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
       if (!canceled) {
         loading.close();
       }
+      if (mounted) setState(() => _recovering = false);
     }
     if (!mounted) return;
 
@@ -531,7 +537,10 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
     final searchSupported =
         source != null && isRecoverySearchSupported(source);
 
-    return Scaffold(
+    // Not left while a record is being written.
+    return PopScope(
+      canPop: !_recovering,
+      child: Scaffold(
       body: SmoothCustomScrollView(
         slivers: [
           SliverAppbar(
@@ -821,7 +830,7 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
           const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
         ],
       ),
-    );
+    ));
   }
 
   Widget _buildCandidateTile(

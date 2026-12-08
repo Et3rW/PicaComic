@@ -275,4 +275,31 @@ void main() {
     expect(File('${target.path}/a/001.jpg').readAsStringSync(), 'old');
     expect(File('$appDir/a/001.jpg').existsSync(), isTrue);
   });
+
+  test('a namesake folder differing in case is refused too', () async {
+    await DownloadManager().init();
+    File('$appDir/MyComic/0.jpg').createSync(recursive: true);
+    final target = Directory('${root.path}/cased')..createSync();
+    final theirs = Directory('${target.path}/mycomic')..createSync();
+    File('${theirs.path}/0.jpg').writeAsStringSync('theirs');
+    appdata.settings[22] = target.path;
+
+    expect(await DownloadManager().updatePath(target.path), isNot('ok'));
+    expect(File('${theirs.path}/0.jpg').readAsStringSync(), 'theirs');
+  });
+
+  test('a failed move keeps folders that were in the target before',
+      () async {
+    await DownloadManager().init();
+    File('$appDir/a/0.jpg').createSync(recursive: true);
+    File('$appDir/b/0.jpg').createSync(recursive: true);
+    final target = Directory('${root.path}/kept2')..createSync();
+    File('${target.path}/x/0.jpg').createSync(recursive: true);
+    File('${target.path}/b').createSync();
+    appdata.settings[22] = target.path;
+
+    expect(await DownloadManager().updatePath(target.path), isNot('ok'));
+    expect(File('${target.path}/x/0.jpg').existsSync(), isTrue);
+    expect(Directory('${target.path}/a').existsSync(), isFalse);
+  });
 }

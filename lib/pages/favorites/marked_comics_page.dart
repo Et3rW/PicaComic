@@ -35,9 +35,14 @@ class _MarkedComicsPageState extends State<MarkedComicsPage> {
   void initState() {
     super.initState();
     // Comics read or added since the last look may now have a name and
-    // cover; opening this page is rare enough to look again.
-    LocalFavoritesManager()
-        .backfillMarkedComicsInfo(save: false, forceRecheck: true);
+    // cover; opening this page is rare enough to look again. After the
+    // first frame: what it finds is announced to the pages below, which
+    // must not be rebuilt while this one is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      LocalFavoritesManager()
+          .backfillMarkedComicsInfo(save: false, forceRecheck: true);
+    });
     LocalFavoritesManager().marksVersion.addListener(_onMarksChanged);
   }
 

@@ -109,9 +109,11 @@ class BatchTranslation extends ChangeNotifier {
           _failuresInARow = 0;
         } else {
           _failedPages.add(page);
-          if (++_failuresInARow >= stopAfterFailures ||
-              (stopsAt?.call(error) ?? false)) {
-            _stopReason = error;
+          var fatal = stopsAt?.call(error) ?? false;
+          if (++_failuresInARow >= stopAfterFailures || fatal) {
+            // A rejected key, say, is the reason to give even when another
+            // page failed for something else right after.
+            if (_stopReason == null || fatal) _stopReason = error;
           }
         }
         notifyListeners();

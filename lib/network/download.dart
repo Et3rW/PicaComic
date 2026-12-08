@@ -184,6 +184,10 @@ class DownloadManager with _DownloadDb implements Listenable {
         // Nothing may write to the old directory while it is copied, or the
         // new files would be deleted with it.
         _close();
+        // What was there before, so a failed copy takes back only its own.
+        var before = destination.existsSync()
+            ? {for (var e in destination.listSync()) e.name.toLowerCase()}
+            : <String>{};
         try {
           await destination.create(recursive: true);
           // The records go last, the database renamed into place: a copy
@@ -208,10 +212,10 @@ class DownloadManager with _DownloadDb implements Listenable {
           }
         } catch (e) {
           // Take back the folders copied so far, so that trying again does
-          // not find them in the way. None of them was there before: the
-          // move was refused otherwise.
+          // not find them in the way; never one that was there before.
           for (var entry in source.listSync()) {
             if (entry is! Directory) continue;
+            if (before.contains(entry.name.toLowerCase())) continue;
             var copy = Directory("${destination.path}$pathSep${entry.name}");
             try {
               if (copy.existsSync()) copy.deleteSync(recursive: true);
@@ -296,8 +300,17 @@ class DownloadManager with _DownloadDb implements Listenable {
     return p;
   }
 
-  static bool _samePath(Directory a, Directory b) =>
-      _canonical(a) == _canonical(b);
+  static bool _samePath(Directory a, Directory b) {
+    if (_canonical(a) == _canonical(b)) return true;
+    // Also asked of the file system when both exist, which knows its own
+    // rules on case (Android's shared storage ignores it, say).
+    try {
+      if (a.existsSync() && b.existsSync()) {
+        return FileSystemEntity.identicalSync(a.path, b.path);
+      }
+    } catch (_) {}
+    return false;
+  }
 
   @visibleForTesting
   static bool isInsideForTest(Directory dir, Directory parent) =>
@@ -326,16 +339,19 @@ class DownloadManager with _DownloadDb implements Listenable {
     return path.startsWith('${_canonical(parent)}/');
   }
 
-  /// Whether a folder in [source] has a namesake in [destination].
+  /// Whether a folder in [source] has a namesake in [destination]. Case is
+  /// ignored: most of the places downloads live (Windows, macOS, Android's
+  /// shared storage and SD cards) ignore it too, and refusing a move is
+  /// safer than writing into another comic's folder.
   static bool _sharesFolders(Directory source, Directory destination) {
     if (!destination.existsSync()) return false;
     var there = {
       for (var e in destination.listSync())
-        if (e is Directory) e.name,
+        if (e is Directory) e.name.toLowerCase(),
     };
     return source
         .listSync()
-        .any((e) => e is Directory && there.contains(e.name));
+        .any((e) => e is Directory && there.contains(e.name.toLowerCase()));
   }
 
   /// Whether the download database at [dbPath] holds any comic. A file that
@@ -703,6 +719,10 @@ class DownloadManager with _DownloadDb implements Listenable {
     DateTime? time,
   }) {
     if (isExists(item.id)) {
+      return false;
+    }
+    // Two records on one folder: deleting either would delete the other.
+    if (getReferencedDirectories().contains(directory)) {
       return false;
     }
     item.directory = directory;
