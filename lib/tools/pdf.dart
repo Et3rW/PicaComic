@@ -42,7 +42,10 @@ Future<void> createPdfFromComic({
     },
   ));
 
-  bool multiChapters = !(File("$comicPath/0.jpg").existsSync()
+  // Chapter folders win over pages left at the top by an earlier download
+  // of the same gallery before it became a collection.
+  bool multiChapters = Directory("$comicPath/1").existsSync() ||
+      !(File("$comicPath/0.jpg").existsSync()
       || File("$comicPath/0.png").existsSync()
       || File("$comicPath/0.webp").existsSync()
       || File("$comicPath/0.jpeg").existsSync()

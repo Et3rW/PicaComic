@@ -660,6 +660,12 @@ void main() {
       DownloadManager().addRecoveredDownload(withCover, 'WithCover');
       expect(await DownloadManager().getComicLength('Ht101'), 2);
 
+      // A chapter folder is counted the same way.
+      _writeBytes('$downloadDir/WithCover/1/0.jpg', [1]);
+      _writeBytes('$downloadDir/WithCover/1/.DS_Store', [3]);
+      _writeBytes('$downloadDir/WithCover/1/Thumbs.db', [3]);
+      expect(await DownloadManager().getEpLength('Ht101', 1), 1);
+
       // Without any cover file.
       final withoutCover = DownloadedHtComic(
         const HtComicInfo(

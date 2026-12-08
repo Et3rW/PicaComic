@@ -504,16 +504,12 @@ class DownloadManager with _DownloadDb implements Listenable {
 
   /// 获取漫画章节的长度, 适用于有章节的漫画
   Future<int> getEpLength(String id, int ep) async {
-    var directory = Directory("$path/${getDirectory(id)}/$ep");
-    var files = directory.list();
-    return files.length;
+    return _countPages(Directory("$path/${getDirectory(id)}/$ep"));
   }
 
-  /// 获取漫画的长度, 适用于无章节的漫画
-  Future<int> getComicLength(String id) async {
-    var directory = Directory("$path/${getDirectory(id)}");
-    // Pages are named by their index, as [getImage] looks them up; the
-    // cover and anything else is not a page.
+  /// Pages are named by their index, as [getImage] looks them up; the
+  /// cover and anything else (.DS_Store, Thumbs.db) is not a page.
+  static Future<int> _countPages(Directory directory) async {
     int count = 0;
     await for (var entity in directory.list()) {
       if (entity is! File) continue;
@@ -523,6 +519,11 @@ class DownloadManager with _DownloadDb implements Listenable {
       }
     }
     return count;
+  }
+
+  /// 获取漫画的长度, 适用于无章节的漫画
+  Future<int> getComicLength(String id) async {
+    return _countPages(Directory("$path/${getDirectory(id)}"));
   }
 
   ///获取图片, 对于无章节的漫画, ep参数为0

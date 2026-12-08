@@ -678,7 +678,9 @@ class ComicReadingPage extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               child: Text(
-                "${"这一页翻译失败".tl}: ${status!.message ?? ""}",
+                PageTranslationService.isKeyRejected(status!.message)
+                    ? "${"API key无效或为空, 请到翻译设置里检查".tl}: ${PageTranslationService.shownReason(status.message)}"
+                    : "${"这一页翻译失败".tl}: ${status.message ?? ""}",
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),

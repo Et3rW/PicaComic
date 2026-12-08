@@ -417,7 +417,7 @@ class HtmangaNetwork {
       var url = pageUrlTemplate
           .replaceAll("%5B%23page%23%5D", "$page")
           .replaceAll("[#page#]", "$page");
-      return url.startsWith("http") ? url : "$baseUrl$url";
+      return Uri.parse("$baseUrl/").resolve(url).toString();
     }
     return "$baseUrl/photos-index-page-$page-aid-$id.html";
   }

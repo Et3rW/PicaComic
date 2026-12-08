@@ -134,9 +134,12 @@ abstract class DownloadingItem with _TransferSpeedMixin {
     if (file.existsSync()) {
       return;
     }
+    var key = _runtimeKey;
     var dio = logDio();
     var res = await dio.get<Uint8List>(cover,
         options: Options(responseType: ResponseType.bytes, headers: headers));
+    // Paused meanwhile, perhaps for a move of the download folder.
+    if (key != _runtimeKey) return;
     if (file.existsSync()) {
       file.deleteSync();
     }
@@ -151,7 +154,10 @@ abstract class DownloadingItem with _TransferSpeedMixin {
       onError?.call();
       _retryTimes = 0;
     } else {
+      var key = _runtimeKey;
       await Future.delayed(Duration(seconds: 2 << _retryTimes));
+      // Paused while waiting: stay paused.
+      if (key != _runtimeKey) return;
       start();
     }
   }
@@ -477,12 +483,12 @@ class _ImageDownloadWrapper {
           var data = progress.data ?? await progress.getFile().readAsBytes();
           if (_canceled) break;
           if (data.isNotEmpty){
+            // Written without a pause in between, so a cancel cannot land
+            // halfway.
             var type = detectFileType(data);
             var file = File("$path/$fileBaseName${type.ext}");
-            if (!await file.exists()) {
-              await file.create(recursive: true);
-            }
-            await file.writeAsBytes(data);
+            file.createSync(recursive: true);
+            file.writeAsBytesSync(data);
           }
           isFinished = true;
         }

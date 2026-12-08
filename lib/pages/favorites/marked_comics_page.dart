@@ -455,13 +455,26 @@ class MarkedComicTile extends ComicTile {
 
   @override
   Widget get image {
+    File? downloadedCover;
     if (_isDownloaded) {
+      try {
+        downloadedCover =
+            DownloadManager().getCover(_favoriteItem.toDownloadId());
+        if (!downloadedCover.existsSync()) downloadedCover = null;
+      } catch (_) {
+        downloadedCover = null;
+      }
+    }
+    if (downloadedCover != null) {
       return Image.file(
-        DownloadManager().getCover(_favoriteItem.toDownloadId()),
+        downloadedCover,
         fit: BoxFit.cover,
         height: double.infinity,
         width: double.infinity,
         filterQuality: FilterQuality.medium,
+        errorBuilder: (context, _, __) => const Center(
+          child: Icon(Icons.menu_book_outlined, size: 28),
+        ),
       );
     }
     final localFile = _cachedLocalCoverFile();

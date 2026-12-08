@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'package:pica_comic/tools/translations.dart';
 
 import 'package:pica_comic/foundation/image_manager.dart';
 import 'package:pica_comic/foundation/local_favorites.dart';
@@ -68,6 +69,10 @@ class FavoriteDownloading extends DownloadingItem{
         }
         case 4: {
           var htComic = await HtmangaNetwork().getComicInfo(comic.target);
+          if (htComic.error) throw Exception(htComic.errorMessage);
+          if (htComic.data.isCollection && !htComic.data.hasChapters) {
+            throw Exception("暂无章节".tl);
+          }
           var downloadEps = htComic.data.hasChapters
               ? List.generate(htComic.data.chapters!.length, (index) => index)
               : null;
