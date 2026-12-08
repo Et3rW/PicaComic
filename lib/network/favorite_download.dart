@@ -74,9 +74,21 @@ class FavoriteDownloading extends DownloadingItem{
           if (htComic.data.isCollection && !htComic.data.hasChapters) {
             throw Exception("暂无章节".tl);
           }
-          var downloadEps = htComic.data.hasChapters
-              ? List.generate(htComic.data.chapters!.length, (index) => index)
-              : null;
+          List<int>? downloadEps;
+          if (htComic.data.hasChapters) {
+            // Chapters already downloaded and still in place are left out:
+            // cancelling would delete their folders, and pages of another
+            // format would sit beside the old ones.
+            var kept = <int>[];
+            var existing = await DownloadManager().getComicOrNull(id);
+            if (existing is DownloadedHtComic) {
+              kept = stillDownloadedChapters(existing, htComic.data.chapters!);
+            }
+            downloadEps = [
+              for (var i = 0; i < htComic.data.chapters!.length; i++)
+                if (!kept.contains(i)) i,
+            ];
+          }
           downloadLogic = DownloadingHtComic(
               htComic.data, onFinish, onError, updateInfo, id,
               downloadEps: downloadEps);

@@ -335,4 +335,14 @@ void main() {
     expect(await DownloadManager().updatePath(target.path), 'ok');
     expect(queue.readAsStringSync(), contains('"mark":"theirs"'));
   });
+
+  test('a Windows network path keeps its share when checking nesting', () {
+    final share = Directory('//nas/comics/dl');
+    expect(DownloadManager.isInsideForTest(Directory('//nas/comics/dl/sub'), share),
+        isTrue);
+    expect(
+        DownloadManager.isInsideForTest(
+            Directory('//nas/comics/dl/../../x'), share),
+        isFalse);
+  });
 }

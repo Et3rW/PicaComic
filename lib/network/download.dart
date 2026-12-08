@@ -351,11 +351,19 @@ class DownloadManager with _DownloadDb implements Listenable {
       _isInside(dir, parent);
 
   static bool _isInside(Directory dir, Directory parent) {
-    // Spell the path out without "." and "..".
+    // Spell the path out without "." and "..". A Windows network path
+    // (\\server\share) keeps its double slash and its share as the root.
+    var full = dir.absolute.path;
+    var unc = RegExp(r'^[\\/]{2}[^\\/]+[\\/][^\\/]+').firstMatch(full);
     var parts = <String>[];
-    for (var part in dir.absolute.path.split(RegExp(r'[\\/]'))) {
+    var rootLength = 1;
+    if (unc != null) {
+      parts.add('/${unc[0]!.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '/')}');
+      full = full.substring(unc.end);
+    }
+    for (var part in full.split(RegExp(r'[\\/]'))) {
       if (part == '..') {
-        if (parts.length > 1) parts.removeLast();
+        if (parts.length > rootLength) parts.removeLast();
       } else if (part != '.' && (part.isNotEmpty || parts.isEmpty)) {
         parts.add(part);
       }
@@ -802,6 +810,10 @@ class DownloadManager with _DownloadDb implements Listenable {
     DateTime? time,
   }) {
     if (isExists(item.id)) {
+      return false;
+    }
+    // Being downloaded: its record, written when done, would replace this.
+    if (downloading.any((task) => task.id == item.id)) {
       return false;
     }
     // Two records on one folder: deleting either would delete the other.

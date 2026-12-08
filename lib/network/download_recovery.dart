@@ -454,15 +454,12 @@ List<UnlinkedDownloadFolder> scanUnlinkedFolders({
   }
 
   // Compared in lower case: most places downloads live ignore case, and
-  // treating a folder as used is the safe side.
-  final normalizedReferenced = <String>{};
-  for (final dir in referencedDirectories) {
-    normalizedReferenced.add(dir.toLowerCase());
-    final sanitized = sanitizeNameForRecovery(dir);
-    if (sanitized.isNotEmpty) {
-      normalizedReferenced.add(sanitized.toLowerCase());
-    }
-  }
+  // treating a folder as used is the safe side. The names are those on disk
+  // already (the manager resolves records to their folders), so they are
+  // not folded further: "Comic?" and "Comic" are two folders.
+  final normalizedReferenced = {
+    for (final dir in referencedDirectories) dir.toLowerCase(),
+  };
 
   final pool = candidatePool ?? collectLocalRecoveryCandidates();
   final found = <UnlinkedDownloadFolder>[];
@@ -479,10 +476,7 @@ List<UnlinkedDownloadFolder> scanUnlinkedFolders({
     final dirName = entity.name;
     if (dirName.isEmpty || dirName.startsWith('.')) continue;
 
-    final sanitizedName = sanitizeNameForRecovery(dirName);
-    if (normalizedReferenced.contains(dirName.toLowerCase()) ||
-        (sanitizedName.isNotEmpty &&
-            normalizedReferenced.contains(sanitizedName.toLowerCase()))) {
+    if (normalizedReferenced.contains(dirName.toLowerCase())) {
       continue;
     }
 
@@ -836,6 +830,12 @@ class DownloadRecoveryService {
         status: RecoveryStatus.alreadyExists,
         item: item,
         message: "该漫画已在下载记录中，未覆盖".tl,
+      );
+    }
+    if (_downloadManager.downloading.any((task) => task.id == item.id)) {
+      return RecoveryResult(
+        status: RecoveryStatus.failed,
+        message: "这本漫画正在下载, 请等下载完成或取消后再恢复".tl,
       );
     }
     // Checked before anything is written into the folder.

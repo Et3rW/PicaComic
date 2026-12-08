@@ -231,9 +231,11 @@ class DownloadingHtComic extends DownloadingItem {
       );
     }
     var previous = <int>[];
+    DownloadedHtComic? existingRecord;
     if (DownloadManager().isExists(id)) {
       var existing = await DownloadManager().getComicOrNull(id);
       if (existing is DownloadedHtComic) {
+        existingRecord = existing;
         previous = stillDownloadedChapters(existing, comic.chapters!);
       }
     }
@@ -241,6 +243,18 @@ class DownloadingHtComic extends DownloadingItem {
         List.generate(comic.chapters!.length, (index) => index);
     var downloaded = (eps + previous).toSet().toList();
     downloaded.sort();
+    // Folders of chapters the old record had but the new one drops (moved
+    // on the site since): their pages can no longer be read through the
+    // record, and an export would name them after other chapters.
+    if (existingRecord != null) {
+      for (var i in existingRecord.downloadedEps) {
+        if (downloaded.contains(i)) continue;
+        var folder = Directory("$path/${i + 1}");
+        try {
+          if (await folder.exists()) await folder.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
     return DownloadedHtComic(
       comic,
       await getFolderSize(Directory(path)),

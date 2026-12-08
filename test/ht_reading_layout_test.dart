@@ -122,6 +122,9 @@ void main() {
         downloadEps: [1])
       ..directory = 'e';
     expect((await task.toDownloadedItem()).downloadedEps, [0, 1]);
+    // The third folder held C, which moved: the new record drops it.
+    expect(Directory('${dm.path}/e/3').existsSync(), isFalse);
+    expect(Directory('${dm.path}/e/1').existsSync(), isTrue);
   });
 
   test('a chapter downloaded again where another one was starts clean',
