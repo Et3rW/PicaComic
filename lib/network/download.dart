@@ -191,27 +191,21 @@ class DownloadManager with _DownloadDb implements Listenable {
         _close();
         // What was there before, so a failed copy takes back only its own.
         var before = <String>{};
-        var queueWasThere = false;
         try {
           if (destination.existsSync()) {
             before = {
               for (var e in destination.listSync())
                 if (e is Directory) e.name.toLowerCase(),
             };
-            queueWasThere =
-                File("${destination.path}${pathSep}newDownload.json")
-                    .existsSync();
           }
           await destination.create(recursive: true);
           // The records go last, the database renamed into place: a copy
           // that stops halfway leaves no database there, so the move can
           // simply be tried again.
+          // The queue is not copied: it is empty here (moves wait for it),
+          // and a queue there is kept.
           const records = {"download.db", "newDownload.json"};
           await copyDirectory(source, destination, skip: records);
-          var queue = File("${source.path}${pathSep}newDownload.json");
-          if (queue.existsSync()) {
-            queue.copySync("${destination.path}${pathSep}newDownload.json");
-          }
           var db = File("${source.path}${pathSep}download.db");
           if (db.existsSync()) {
             var part = File("${destination.path}$pathSep.download.db.part");
@@ -237,10 +231,6 @@ class DownloadManager with _DownloadDb implements Listenable {
                 if (copy.existsSync()) copy.deleteSync(recursive: true);
               } catch (_) {}
             }
-            // The queue copied before the database failed, which would
-            // be read if the folder is chosen later without moving.
-            var queue = File("${destination.path}${pathSep}newDownload.json");
-            if (!queueWasThere && queue.existsSync()) queue.deleteSync();
           } catch (e) {
             Log.error("IO", "Failed to take back a partial move: $e");
           }
@@ -507,6 +497,16 @@ class DownloadManager with _DownloadDb implements Listenable {
   ///初始化下载管理器
   Future<void> init() async {
     if (_runInit) return;
+    try {
+      await _open();
+    } catch (_) {
+      // Half open: a later init must try again rather than return at once.
+      _close();
+      rethrow;
+    }
+  }
+
+  Future<void> _open() async {
     _runInit = true;
     await _getPath();
     try {

@@ -323,4 +323,16 @@ void main() {
     expect(DownloadManager().unavailablePath, broken.path);
     expect(DownloadManager().isExists('jm1'), isFalse);
   });
+
+  test('a queue waiting in the target is kept by a move', () async {
+    await DownloadManager().init();
+    final target = Directory('${root.path}/queued')..createSync();
+    // Marked, so a copy of the empty queue here would show.
+    final queue = File('${target.path}/newDownload.json')
+      ..writeAsStringSync('{"downloading":[],"mark":"theirs"}');
+    appdata.settings[22] = target.path;
+
+    expect(await DownloadManager().updatePath(target.path), 'ok');
+    expect(queue.readAsStringSync(), contains('"mark":"theirs"'));
+  });
 }

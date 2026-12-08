@@ -616,7 +616,9 @@ Future<String> exportDataToFile(
       );
     }
 
-    final downloadPath = categories.contains(UserDataCategory.downloads)
+    // Not the app folder used while the chosen one cannot be reached.
+    final downloadPath = categories.contains(UserDataCategory.downloads) &&
+            DownloadManager().unavailablePath == null
         ? DownloadManager().path
         : null;
 

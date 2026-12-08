@@ -716,6 +716,12 @@ void exportDataSetting(BuildContext context) async {
   if (chosen == null || chosen.isEmpty || !context.mounted) {
     return;
   }
+  // It would export the app folder used for now, not the downloads.
+  if (chosen.contains(UserDataCategory.downloads) &&
+      DownloadManager().unavailablePath != null) {
+    showToast(message: "请先处理无法访问的下载目录".tl);
+    return;
+  }
   _lastExportCategories = Set<UserDataCategory>.from(chosen);
   var dialog = showLoadingDialog(context, allowCancel: false);
   var res = await runExportData(chosen);
