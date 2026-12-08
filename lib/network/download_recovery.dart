@@ -87,7 +87,10 @@ class RecoveryCandidate {
 
   bool get isSupported => isRecoverySourceSupported(sourceKey);
 
-  String get dedupKey => '$sourceKey::${target.trim()}';
+  // Hitomi keeps a link in favorites and the id in history.
+  String get dedupKey => sourceKey == 'hitomi'
+      ? '$sourceKey::${_extractHitomiId(target) ?? target.trim()}'
+      : '$sourceKey::${target.trim()}';
 }
 
 class UnlinkedDownloadFolder {
@@ -779,6 +782,10 @@ class DownloadRecoveryService {
           origin: RecoveryCandidateOrigin.search,
         ),
       );
+    }
+    // Every brief failed: a network error, not an empty result.
+    if (slice.isNotEmpty && candidates.isEmpty) {
+      return Res.fromErrorRes(briefs.firstWhere((b) => b.error));
     }
     final maxPage = (ids.length / pageSize).ceil();
     return Res(candidates, subData: maxPage);

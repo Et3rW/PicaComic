@@ -176,6 +176,10 @@ class DownloadManager with _DownloadDb implements Listenable {
       } else if (_hasDownloads("${destination.path}${pathSep}download.db")) {
         // Copying would replace those records with the ones here.
         return "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据".tl;
+      } else if (_sharesFolders(source, destination)) {
+        // Copying would write over the files of a comic there, e.g. a
+        // folder whose records were lost.
+        return "目标目录里已有同名的漫画文件夹, 如需使用其中的下载, 请取消勾选转移数据".tl;
       } else {
         // Nothing may write to the old directory while it is copied, or the
         // new files would be deleted with it.
@@ -203,6 +207,16 @@ class DownloadManager with _DownloadDb implements Listenable {
             }
           }
         } catch (e) {
+          // Take back the folders copied so far, so that trying again does
+          // not find them in the way. None of them was there before: the
+          // move was refused otherwise.
+          for (var entry in source.listSync()) {
+            if (entry is! Directory) continue;
+            var copy = Directory("${destination.path}$pathSep${entry.name}");
+            try {
+              if (copy.existsSync()) copy.deleteSync(recursive: true);
+            } catch (_) {}
+          }
           // Keep using the old directory, which is still complete.
           await _reopen(source, wasUnavailable);
           return e.toString();
@@ -310,6 +324,18 @@ class DownloadManager with _DownloadDb implements Listenable {
     var path = [_canonical(Directory(base)), ...rest].join('/');
     if (Platform.isWindows || Platform.isMacOS) path = path.toLowerCase();
     return path.startsWith('${_canonical(parent)}/');
+  }
+
+  /// Whether a folder in [source] has a namesake in [destination].
+  static bool _sharesFolders(Directory source, Directory destination) {
+    if (!destination.existsSync()) return false;
+    var there = {
+      for (var e in destination.listSync())
+        if (e is Directory) e.name,
+    };
+    return source
+        .listSync()
+        .any((e) => e is Directory && there.contains(e.name));
   }
 
   /// Whether the download database at [dbPath] holds any comic. A file that
@@ -613,7 +639,10 @@ class DownloadManager with _DownloadDb implements Listenable {
     }
     var fileName  = _downloadedFileName["$id$ep$index"];
     if(fileName != null) {
-      return File(downloadPath + fileName);
+      var file = File(downloadPath + fileName);
+      // A chapter downloaded again may have pages of another format.
+      if (file.existsSync()) return file;
+      _downloadedFileName.remove("$id$ep$index");
     }
     await for (var file in Directory(downloadPath).list()) {
       var i = file.uri.pathSegments.last.replaceFirst(RegExp(r"\..+"), "");

@@ -237,6 +237,19 @@ void main() {
       expect(here.activeProvider?.id, 'ollama');
     });
 
+    test('a keyless copy first in a backup does not split the service', () {
+      var here = deviceWithKey();
+      here.importJson({
+        'providers': [
+          claude.withId('b1').copyWith(key: '').toJson(),
+          claude.withId('b2').copyWith(key: 'new-key').toJson(),
+        ],
+        'active': 'b2',
+      });
+      expect(here.providers.map((p) => p.key), ['new-key']);
+      expect(here.activeProvider?.key, 'new-key');
+    });
+
     test('keyless copies left by older imports are merged on load', () {
       var file = File('${root.path}/c/settings.json')..createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({

@@ -92,7 +92,16 @@ class TranslationSettings extends ChangeNotifier {
       var index = _providers.indexWhere((p) => p.id == incoming[i].id);
       if (index >= 0 && taken.add(index)) result[i] = index;
     }
-    for (var i = 0; i < incoming.length; i++) {
+    // Copies with a key first: a keyless copy of the same service (left by
+    // older imports) must not take the entry here that the keyed one should
+    // update.
+    var order = [
+      for (var i = 0; i < incoming.length; i++)
+        if (incoming[i].key.trim().isNotEmpty) i,
+      for (var i = 0; i < incoming.length; i++)
+        if (incoming[i].key.trim().isEmpty) i,
+    ];
+    for (var i in order) {
       if (result.containsKey(i)) continue;
       for (var index = 0; index < _providers.length; index++) {
         if (!taken.contains(index) &&

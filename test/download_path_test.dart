@@ -184,13 +184,17 @@ void main() {
     writeDownloadDb(appDir);
     await DownloadManager().init();
     File('$appDir/a/001.jpg').createSync(recursive: true);
+    File('$appDir/b/001.jpg').createSync(recursive: true);
     final target = Directory('${root.path}/half')..createSync();
-    // A file where the comic folder should go makes the copy fail.
-    final blocker = File('${target.path}/a')..createSync();
+    // A file where a comic folder should go makes the copy fail, after the
+    // other comic may have been copied.
+    final blocker = File('${target.path}/b')..createSync();
     appdata.settings[22] = target.path;
 
     expect(await DownloadManager().updatePath(target.path), isNot('ok'));
     expect(File('${target.path}/download.db').existsSync(), isFalse);
+    // What was copied is taken back, so the retry is not refused.
+    expect(Directory('${target.path}/a').existsSync(), isFalse);
     expect(DownloadManager().path, appDir);
     expect(DownloadManager().isExists('jm1'), isTrue);
 
@@ -252,5 +256,23 @@ void main() {
         isNot('ok'));
     expect(DownloadManager().unavailablePath, chosen);
     expect(DownloadManager().path, appDir);
+  });
+
+  test('transfer onto a folder holding a comic of the same name is refused',
+      () async {
+    await DownloadManager().init();
+    File('$appDir/a/001.jpg')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('new');
+    final target = Directory('${root.path}/lost')..createSync();
+    // A folder whose records were lost, as in issue #10.
+    File('${target.path}/a/001.jpg')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('old');
+    appdata.settings[22] = target.path;
+
+    expect(await DownloadManager().updatePath(target.path), isNot('ok'));
+    expect(File('${target.path}/a/001.jpg').readAsStringSync(), 'old');
+    expect(File('$appDir/a/001.jpg').existsSync(), isTrue);
   });
 }

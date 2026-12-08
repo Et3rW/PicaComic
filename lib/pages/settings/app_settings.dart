@@ -149,7 +149,10 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
     controller.dispose();
     super.dispose();
   }
-  bool transform = true;
+
+  // Off when the chosen folder could not be found: going back to it should
+  // open it as it is, not fill it with the app folder used meanwhile.
+  bool transform = DownloadManager().unavailablePath == null;
 
   /// A move in progress; a second tap would copy again.
   bool _busy = false;

@@ -398,6 +398,11 @@ class DownloadPage extends StatelessWidget {
       showConfirmDialog(App.globalContext!, "缺少字体".tl,
           "需要下载字体文件(10.1MB), 是否继续?".tl, downloadFont);
     } else {
+      // A record whose chapters were all cleared has nothing to export.
+      if (comic.downloadedEps.isEmpty) {
+        showToast(message: "没有已下载的章节".tl);
+        return;
+      }
       bool canceled = false;
       var controller = showLoadingDialog(
         App.globalContext!,
