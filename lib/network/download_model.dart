@@ -483,12 +483,18 @@ class _ImageDownloadWrapper {
           var data = progress.data ?? await progress.getFile().readAsBytes();
           if (_canceled) break;
           if (data.isNotEmpty){
-            // Written without a pause in between, so a cancel cannot land
-            // halfway.
             var type = detectFileType(data);
-            var file = File("$path/$fileBaseName${type.ext}");
-            file.createSync(recursive: true);
-            file.writeAsBytesSync(data);
+            var name = "$fileBaseName${type.ext}";
+            // Written aside and renamed, so a pause or a folder move never
+            // finds a half-written page; the hidden name is not a page.
+            await Directory(path).create(recursive: true);
+            var part = File("$path/.$name.part");
+            await part.writeAsBytes(data);
+            if (_canceled) {
+              await part.delete();
+              break;
+            }
+            await part.rename("$path/$name");
           }
           isFinished = true;
         }

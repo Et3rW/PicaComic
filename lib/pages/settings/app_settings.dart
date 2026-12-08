@@ -146,9 +146,9 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
   /// A move in progress; a second tap would copy again.
   bool _busy = false;
 
-  Future<void> _apply(String newPath, void Function() close) async {
+  Future<void> _apply(String newPath) async {
     if (_busy) return;
-    _busy = true;
+    setState(() => _busy = true);
     try {
       var oldPath = appdata.settings[22];
       appdata.settings[22] = newPath;
@@ -159,7 +159,8 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
       var res = await downloadManager.updatePath(newPath, transform: transform);
       if (res == "ok") {
         hideAllMessages();
-        close();
+        // Only this dialog, and only if it is still there.
+        if (mounted) Navigator.of(context).pop();
         showToast(message: "更新成功".tl);
         appdata.updateSettings();
         StateController.findOrNull<DownloadPageLogic>()?.refresh();
@@ -168,13 +169,14 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
         showToast(message: res);
       }
     } finally {
-      _busy = false;
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return SimpleDialog(
+    // Not closed halfway through a move.
+    return PopScope(canPop: !_busy, child: SimpleDialog(
       title: Text("设置下载目录".tl),
       children: [
         if (App.isDesktop || widget.haveManageFilesPermission)
@@ -233,11 +235,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                       }
                       var directory = Directory(controller.text);
                       if (directory.existsSync() || controller.text == "") {
-                        await _apply(controller.text, () {
-                          if (context.mounted) {
-                            context.pop();
-                          }
-                        });
+                        await _apply(controller.text);
                       } else {
                         showToast(message: "目录不存在".tl);
                       }
@@ -326,7 +324,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                       onPressed: () async {
                         if (appdata.settings[22] != current ||
                             DownloadManager().unavailablePath != null) {
-                          await _apply(current, App.globalBack);
+                          await _apply(current);
                         } else {
                           App.globalBack();
                         }
@@ -338,7 +336,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
             ),
           )
       ],
-    );
+    ));
   }
 }
 

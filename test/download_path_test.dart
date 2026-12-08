@@ -198,4 +198,15 @@ void main() {
     expect(DownloadManager().isExists('jm1'), isTrue);
     expect(File('${target.path}/a/001.jpg').existsSync(), isTrue);
   });
+
+  test('transfer into a folder that holds the current one is refused',
+      () async {
+    await DownloadManager().init();
+    // A comic named like the download folder itself.
+    File('$appDir/download/001.jpg').createSync(recursive: true);
+
+    final res = await DownloadManager().updatePath('${root.path}/app');
+    expect(res, isNot('ok'));
+    expect(File('$appDir/download/001.jpg').existsSync(), isTrue);
+  });
 }

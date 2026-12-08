@@ -942,6 +942,9 @@ class DownloadRecoveryService {
           final res = await HtmangaNetwork().getComicInfo(id);
           if (res.error) return Res.fromErrorRes(res);
           final comic = res.data;
+          if (comic.isCollection && !comic.hasChapters) {
+            return Res.error("暂无章节".tl);
+          }
           final totalEps = comic.chapters?.length ?? 0;
           final layoutError = _validateChapterLayout(
             folder,

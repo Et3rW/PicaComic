@@ -44,7 +44,9 @@ Future<void> createPdfFromComic({
 
   // Chapter folders win over pages left at the top by an earlier download
   // of the same gallery before it became a collection.
-  bool multiChapters = Directory("$comicPath/1").existsSync() ||
+  bool multiChapters = Directory(comicPath).listSync().any((e) =>
+          e is Directory &&
+          RegExp(r"^[1-9]\d*$").hasMatch(e.path.replaceAll('\\', '/').split('/').last)) ||
       !(File("$comicPath/0.jpg").existsSync()
       || File("$comicPath/0.png").existsSync()
       || File("$comicPath/0.webp").existsSync()

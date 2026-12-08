@@ -151,11 +151,15 @@ class ComicReadingPage extends StatelessWidget {
   ComicReadingPage.htmanga(String target, String title,
       {super.key,
       this.initialPage = 1,
-      this.initialEp = 1,
+      int initialEp = 1,
       Map<String, String>? eps})
-      : readingData = HtReadingData(title, target, eps: eps) {
+      // The site may have removed chapters since the history was written.
+      : initialEp = eps == null || eps.isEmpty
+            ? initialEp
+            : initialEp.clamp(1, eps.length),
+        readingData = HtReadingData(title, target, eps: eps) {
     StateController.put(ComicReadingPageLogic(
-        initialEp,
+        this.initialEp,
         readingData,
         initialPage,
         () => _updateHistory(

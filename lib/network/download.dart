@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -146,6 +147,11 @@ class DownloadManager with _DownloadDb implements Listenable {
   ///
   /// The caller has already stored [newPath] in the settings.
   Future<String> updatePath(String newPath, {bool transform = true}) async {
+    await _finishing;
+    // A task may have started after the settings page checked the queue.
+    if (downloading.isNotEmpty) {
+      return "请在下载任务完成后进行操作".tl;
+    }
     if (newPath != "" && !_readable(newPath)) {
       return "无法访问该目录, 请检查存储权限".tl;
     }
@@ -159,6 +165,10 @@ class DownloadManager with _DownloadDb implements Listenable {
       } else if (_isInside(destination, source)) {
         // Copying would copy the copy again, until the disk is full.
         return "不能转移到当前下载目录里面的文件夹".tl;
+      } else if (_isInside(source, destination)) {
+        // A comic folder named like the current folder would be copied
+        // into the current folder, then deleted with it.
+        return "不能转移到包含当前下载目录的文件夹".tl;
       } else if (_hasDownloads("${destination.path}${pathSep}download.db")) {
         // Copying would replace those records with the ones here.
         return "目标目录里已有下载记录, 如需使用其中的下载, 请取消勾选转移数据".tl;
@@ -396,10 +406,21 @@ class DownloadManager with _DownloadDb implements Listenable {
   }
 
   ///当一个下载任务完成时, 调用此函数
+  /// A finished task being written to the records; the folder must not
+  /// change before it is.
+  Future<void>? _finishing;
+
   void _onFinish() async {
-    var task = downloading.removeFirst();
-    _addToDb(await task.toDownloadedItem(), task.directory!);
-    await _saveInfo();
+    var done = Completer<void>();
+    _finishing = done.future;
+    try {
+      var task = downloading.removeFirst();
+      _addToDb(await task.toDownloadedItem(), task.directory!);
+      await _saveInfo();
+    } finally {
+      done.complete();
+      _finishing = null;
+    }
     StateController.findOrNull<DownloadPageLogic>()?.refresh();
     if (downloading.isNotEmpty) {
       //清除已完成的任务, 开始下一个任务

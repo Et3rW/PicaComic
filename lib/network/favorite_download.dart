@@ -34,8 +34,9 @@ class FavoriteDownloading extends DownloadingItem{
 
   @override
   void start() async{
+    // onStart puts the real task in its place and starts it; after an
+    // error there is no task to start.
     await onStart();
-    downloadLogic.start();
   }
 
   @override
