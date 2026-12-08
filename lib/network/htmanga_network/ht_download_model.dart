@@ -137,6 +137,8 @@ class DownloadingHtComic extends DownloadingItem {
   /// with the new ones. Chapters still in place are kept. Only on a fresh
   /// start; a resumed task has its links already.
   Future<void> _clearStaleChapterFolders(List<int> eps) async {
+    // Set when the task starts; without it there is no folder yet.
+    if (directory == null) return;
     var kept = <int>[];
     if (DownloadManager().isExists(id)) {
       var existing = await DownloadManager().getComicOrNull(id);
