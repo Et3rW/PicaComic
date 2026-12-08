@@ -891,6 +891,7 @@ abstract mixin class _DownloadDb {
 
   /// Writes [item] over its record, keeping its folder and time.
   void rewriteRecord(DownloadedItem item) {
+    if (_db == null) return;
     var row = _db!.select(
         'select directory, time from download where id = ?', [item.id]);
     if (row.isEmpty) return;

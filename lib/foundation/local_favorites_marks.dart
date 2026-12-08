@@ -1041,13 +1041,13 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
         INSERT INTO comic_marks (
           target, type, state, name, author, cover_path, source, updated_at, info_checked
         )
-        VALUES (?, ?, 0, ?, ?, ?, ?, 0, 1)
+        VALUES (?, ?, 0, ?, ?, ?, ?, 0, ?)
         ON CONFLICT(target, type) DO UPDATE SET
           name = CASE WHEN comic_marks.name = '' AND excluded.name != '' THEN excluded.name ELSE comic_marks.name END,
           author = CASE WHEN comic_marks.author = '' AND excluded.author != '' THEN excluded.author ELSE comic_marks.author END,
           cover_path = CASE WHEN comic_marks.cover_path = '' AND excluded.cover_path != '' THEN excluded.cover_path ELSE comic_marks.cover_path END,
           source = CASE WHEN comic_marks.source = '' AND excluded.source != '' THEN excluded.source ELSE comic_marks.source END,
-          info_checked = 1;
+          info_checked = CASE WHEN excluded.info_checked = 1 THEN 1 ELSE comic_marks.info_checked END;
       """);
       final markCheckedStmt = _db.prepare("""
         INSERT INTO comic_marks (
@@ -1069,6 +1069,12 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
                     candidate.coverPath.isNotEmpty) ||
                 (existing.source.isEmpty && candidate.source.isNotEmpty);
             if (willChange) {
+              // Done once name and cover are both known, or nothing more
+              // can be found; the history may still be loading.
+              final complete = (existing?.name.isNotEmpty == true ||
+                      candidate.name.isNotEmpty) &&
+                  (existing?.coverPath.isNotEmpty == true ||
+                      candidate.coverPath.isNotEmpty);
               upsertStmt.execute([
                 key.$1,
                 key.$2,
@@ -1076,6 +1082,7 @@ extension LocalFavoritesMarks on LocalFavoritesManager {
                 candidate.author,
                 candidate.coverPath,
                 candidate.source,
+                complete || historyChecked ? 1 : 0,
               ]);
               updatedCount++;
               markedCheckedAny = true;

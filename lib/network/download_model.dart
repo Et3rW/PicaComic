@@ -162,6 +162,11 @@ abstract class DownloadingItem with _TransferSpeedMixin {
     }
   }
 
+  /// Called once the links of a fresh task are in hand and the task is still
+  /// running (not paused or cancelled meanwhile), before any page is
+  /// written. A resumed task has its links already and skips it.
+  FutureOr<void> onLinksReady() {}
+
   @mustCallSuper
   FutureOr<void> onStart() {
     if (directory == null) {
@@ -232,7 +237,11 @@ abstract class DownloadingItem with _TransferSpeedMixin {
           "下载中".tl, "${downloadManager.downloading.length} Tasks");
 
       // get image links and cover
-      links ??= await getLinks();
+      if (links == null) {
+        links = await getLinks();
+        if (_runtimeKey != currentKey) return;
+        await onLinksReady();
+      }
       if (_runtimeKey != currentKey) return;
       await downloadCover();
       if (_runtimeKey != currentKey) return;

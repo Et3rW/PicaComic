@@ -160,13 +160,15 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
     try {
       var oldPath = appdata.settings[22];
       appdata.settings[22] = newPath;
-      if (transform) {
+      // As chosen when submitted; the box cannot change meanwhile either.
+      var move = transform;
+      if (move) {
         showToast(message: "正在复制文件".tl);
         await Future.delayed(const Duration(milliseconds: 200));
       }
       String res;
       try {
-        res = await downloadManager.updatePath(newPath, transform: transform);
+        res = await downloadManager.updatePath(newPath, transform: move);
       } catch (e) {
         res = e.toString();
       }
@@ -202,6 +204,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   child: TextField(
                     controller: controller,
+                    enabled: !_busy,
                     decoration: InputDecoration(
                         border: const OutlineInputBorder(),
                         labelText: "路径".tl,
@@ -212,7 +215,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: CheckboxListTile(
                     value: transform,
-                    onChanged: (b) => setState(() {
+                    onChanged: _busy ? null : (b) => setState(() {
                       transform = b!;
                     }),
                     title: Text("转移数据".tl),
@@ -276,7 +279,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                     title: Text("App数据目录".tl),
                     value: "",
                     groupValue: current,
-                    onChanged: (value) => setState(() {
+                    onChanged: _busy ? null : (value) => setState(() {
                           current = value!;
                         })),
                 for (int i = 0; i < widget.paths!.length; i++)
@@ -284,7 +287,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                       title: Text(widget.paths![i]),
                       value: widget.paths![i],
                       groupValue: current,
-                      onChanged: (value) => setState(() {
+                      onChanged: _busy ? null : (value) => setState(() {
                             current = value!;
                           })),
                 Padding(
@@ -305,7 +308,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: CheckboxListTile(
                     value: transform,
-                    onChanged: (b) => setState(() {
+                    onChanged: _busy ? null : (b) => setState(() {
                       transform = b!;
                     }),
                     title: Text("转移数据".tl),

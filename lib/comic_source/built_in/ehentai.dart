@@ -203,8 +203,12 @@ final ehentai = ComicSource.named(
   ],
   searchPageData: SearchPageData.named(
     loadPage: (keyword, page, options) {
-      if (page == 1) {
-        _EhentaiGalleriesLoader.clean();
+      // A later page whose loader was cleaned up by another search (the
+      // download recovery page keeps no state controller) starts it again;
+      // it reloads the pages before.
+      if (page == 1 ||
+          !_EhentaiGalleriesLoader.instances.containsKey('search:$keyword')) {
+        if (page == 1) _EhentaiGalleriesLoader.clean();
         _EhentaiGalleriesLoader.instances['search:$keyword'] =
             _EhentaiGalleriesLoader(
           firstPageLoader: () => EhNetwork().search(

@@ -135,7 +135,8 @@ class DownloadingHtComic extends DownloadingItem {
   /// Folders of [eps] still holding another chapter: the site removed or
   /// inserted chapters since they were downloaded, so their pages would mix
   /// with the new ones. Chapters still in place are kept. Called once the
-  /// links are in hand, so a failed start deletes nothing; the record drops
+  /// links are in hand and the task still runs, so a failed, paused or
+  /// cancelled start deletes nothing; the record drops
   /// the cleared chapters at the same time, so it never lists a folder that
   /// is gone. A resumed task has its links already and clears nothing.
   Future<void> _clearStaleChapterFolders(Iterable<int> eps) async {
@@ -188,8 +189,13 @@ class DownloadingHtComic extends DownloadingItem {
       }
     }
     await Future.wait(futures);
-    await _clearStaleChapterFolders(res.keys.map((ep) => ep - 1));
     return res;
+  }
+
+  @override
+  Future<void> onLinksReady() async {
+    if (!haveEps) return;
+    await _clearStaleChapterFolders(links!.keys.map((ep) => ep - 1));
   }
 
   @override

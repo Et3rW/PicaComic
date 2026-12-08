@@ -837,6 +837,12 @@ class DownloadPage extends StatelessWidget {
           icon: const Icon(Icons.more_vert),
           onSelected: (value) async {
             if (value == 'recover') {
+              // It would scan the app folder in use for now, not the
+              // folder whose records are missing.
+              if (DownloadManager().unavailablePath != null) {
+                showToast(message: "请先处理无法访问的下载目录".tl);
+                return;
+              }
               final recovered = await Navigator.of(context).push<bool>(
                 MaterialPageRoute(
                   builder: (_) => const DownloadRecoveryPage(),
