@@ -185,10 +185,11 @@ class DownloadManager with _DownloadDb implements Listenable {
         // new files would be deleted with it.
         _close();
         // What was there before, so a failed copy takes back only its own.
-        var before = destination.existsSync()
-            ? {for (var e in destination.listSync()) e.name.toLowerCase()}
-            : <String>{};
+        var before = <String>{};
         try {
+          if (destination.existsSync()) {
+            before = {for (var e in destination.listSync()) e.name.toLowerCase()};
+          }
           await destination.create(recursive: true);
           // The records go last, the database renamed into place: a copy
           // that stops halfway leaves no database there, so the move can
@@ -212,14 +213,20 @@ class DownloadManager with _DownloadDb implements Listenable {
           }
         } catch (e) {
           // Take back the folders copied so far, so that trying again does
-          // not find them in the way; never one that was there before.
-          for (var entry in source.listSync()) {
-            if (entry is! Directory) continue;
-            if (before.contains(entry.name.toLowerCase())) continue;
-            var copy = Directory("${destination.path}$pathSep${entry.name}");
-            try {
-              if (copy.existsSync()) copy.deleteSync(recursive: true);
-            } catch (_) {}
+          // not find them in the way; never one that was there before. A
+          // failure here must not keep the old folder from being reopened.
+          try {
+            for (var entry in source.listSync()) {
+              if (entry is! Directory) continue;
+              if (before.contains(entry.name.toLowerCase())) continue;
+              var copy =
+                  Directory("${destination.path}$pathSep${entry.name}");
+              try {
+                if (copy.existsSync()) copy.deleteSync(recursive: true);
+              } catch (_) {}
+            }
+          } catch (e) {
+            Log.error("IO", "Failed to take back a partial move: $e");
           }
           // Keep using the old directory, which is still complete.
           await _reopen(source, wasUnavailable);
@@ -247,13 +254,18 @@ class DownloadManager with _DownloadDb implements Listenable {
     // meanwhile, it opens the new folder, which is complete.
     await appdata.updateSettings(false);
     // Never the folder now in use.
+    // The move is done: what cannot be removed stays, and is only logged.
     if (toEmpty != null && !_samePath(toEmpty, Directory(path!))) {
-      for (var i in toEmpty.listSync()) {
-        try {
-          await i.delete(recursive: true);
-        } catch (e) {
-          Log.error("IO", "Failed to delete ${i.path} after moving: $e");
+      try {
+        for (var i in toEmpty.listSync()) {
+          try {
+            await i.delete(recursive: true);
+          } catch (e) {
+            Log.error("IO", "Failed to delete ${i.path} after moving: $e");
+          }
         }
+      } catch (e) {
+        Log.error("IO", "Failed to empty ${toEmpty.path} after moving: $e");
       }
     }
     notifyListeners();
@@ -267,8 +279,24 @@ class DownloadManager with _DownloadDb implements Listenable {
     path = dir.path;
     unavailablePath = wasUnavailable;
     _runInit = true;
-    await _getInfo();
-    await _initDb();
+    try {
+      await _getInfo();
+      await _initDb();
+    } catch (e) {
+      // The old folder is gone too (a card taken out, say): the app folder,
+      // with the warning, as at a start without the chosen folder.
+      Log.error("IO", "Failed to reopen ${dir.path}: $e");
+      _close();
+      var fallback = await _defaultPath();
+      if (!_samePath(Directory(fallback), dir)) {
+        unavailablePath ??= dir.path;
+      }
+      path = fallback;
+      _runInit = true;
+      await Directory(fallback).create(recursive: true);
+      await _getInfo();
+      await _initDb();
+    }
     notifyListeners();
   }
 
@@ -336,7 +364,23 @@ class DownloadManager with _DownloadDb implements Listenable {
     var base = parts.length == 1 ? '${parts.first}/' : parts.join('/');
     var path = [_canonical(Directory(base)), ...rest].join('/');
     if (Platform.isWindows || Platform.isMacOS) path = path.toLowerCase();
-    return path.startsWith('${_canonical(parent)}/');
+    if (path.startsWith('${_canonical(parent)}/')) return true;
+    // Also asked of the file system for each existing ancestor, which knows
+    // its own rules on case (Android's shared storage ignores it, say).
+    if (!parent.existsSync()) return false;
+    var ancestor = Directory(base);
+    // The folder itself is not inside itself.
+    if (rest.isEmpty) ancestor = ancestor.parent;
+    while (true) {
+      try {
+        if (FileSystemEntity.identicalSync(ancestor.path, parent.path)) {
+          return true;
+        }
+      } catch (_) {}
+      var up = ancestor.parent;
+      if (up.path == ancestor.path) return false;
+      ancestor = up;
+    }
   }
 
   /// Whether a folder in [source] has a namesake in [destination]. Case is
@@ -708,6 +752,12 @@ class DownloadManager with _DownloadDb implements Listenable {
     return dirs;
   }
 
+  /// Whether a record already uses [directory], whatever its case.
+  bool isDirectoryReferenced(String directory) {
+    var name = directory.toLowerCase();
+    return getReferencedDirectories().any((d) => d.toLowerCase() == name);
+  }
+
   /// Writes a recovered [item] pointing to an existing folder [directory]
   /// without moving or renaming any files.
   ///
@@ -722,7 +772,7 @@ class DownloadManager with _DownloadDb implements Listenable {
       return false;
     }
     // Two records on one folder: deleting either would delete the other.
-    if (getReferencedDirectories().contains(directory)) {
+    if (isDirectoryReferenced(directory)) {
       return false;
     }
     item.directory = directory;

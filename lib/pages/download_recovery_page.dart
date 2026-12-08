@@ -546,7 +546,10 @@ class _DownloadRecoveryMatchPageState extends State<DownloadRecoveryMatchPage> {
           SliverAppbar(
             radius: UiMode.m1(context) ? 0 : 16,
             leading: IconButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              // Not while a record is being written.
+              onPressed: _recovering
+                  ? null
+                  : () => Navigator.of(context).pop(false),
               icon: const Icon(Icons.arrow_back),
             ),
             title: Text("选择对应漫画".tl),

@@ -1039,6 +1039,13 @@ Future<bool> importData([
       ? (Set<UserDataCategory>.from(available)
         ..remove(UserDataCategory.syncConfig))
       : available.intersection(categories);
+  // Downloads would go to the app folder used while the chosen folder
+  // cannot be reached, and stay there when it comes back.
+  if (DownloadManager().unavailablePath != null &&
+      effective.remove(UserDataCategory.downloads)) {
+    LogManager.addLog(LogLevel.warning, "importData",
+        "downloads skipped: the download folder cannot be reached");
+  }
   if (effective.isEmpty) {
     return true;
   }

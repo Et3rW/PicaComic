@@ -376,9 +376,9 @@ class HtmangaNetwork {
       if (chId == null || chId.isEmpty) continue;
       var title = a.text.trim();
       if (title.isEmpty) {
-        title = a.attributes["title"]?.trim() ?? chId;
+        title = a.attributes["title"]?.trim() ?? "";
       }
-      chapters[chId] = title;
+      chapters[chId] = title.isEmpty ? chId : title;
     }
     if (chapters.isEmpty) {
       // Grid mode (`?mode=grid` or cookie `sr_pref=...|grid`).

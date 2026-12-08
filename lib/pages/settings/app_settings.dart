@@ -753,6 +753,11 @@ void importDataSetting(BuildContext context) async {
   if (chosen == null || chosen.isEmpty || !context.mounted) {
     return;
   }
+  if (chosen.contains(UserDataCategory.downloads) &&
+      DownloadManager().unavailablePath != null) {
+    showToast(message: "请先处理无法访问的下载目录".tl);
+    return;
+  }
   final dialog = showLoadingDialog(context, allowCancel: false);
   final res = await importData(filePath, chosen);
   dialog.close();

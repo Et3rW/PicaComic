@@ -453,12 +453,14 @@ List<UnlinkedDownloadFolder> scanUnlinkedFolders({
     return const [];
   }
 
+  // Compared in lower case: most places downloads live ignore case, and
+  // treating a folder as used is the safe side.
   final normalizedReferenced = <String>{};
   for (final dir in referencedDirectories) {
-    normalizedReferenced.add(dir);
+    normalizedReferenced.add(dir.toLowerCase());
     final sanitized = sanitizeNameForRecovery(dir);
     if (sanitized.isNotEmpty) {
-      normalizedReferenced.add(sanitized);
+      normalizedReferenced.add(sanitized.toLowerCase());
     }
   }
 
@@ -478,10 +480,9 @@ List<UnlinkedDownloadFolder> scanUnlinkedFolders({
     if (dirName.isEmpty || dirName.startsWith('.')) continue;
 
     final sanitizedName = sanitizeNameForRecovery(dirName);
-    if (referencedDirectories.contains(dirName) ||
-        normalizedReferenced.contains(dirName) ||
+    if (normalizedReferenced.contains(dirName.toLowerCase()) ||
         (sanitizedName.isNotEmpty &&
-            normalizedReferenced.contains(sanitizedName))) {
+            normalizedReferenced.contains(sanitizedName.toLowerCase()))) {
       continue;
     }
 
@@ -835,6 +836,13 @@ class DownloadRecoveryService {
         status: RecoveryStatus.alreadyExists,
         item: item,
         message: "该漫画已在下载记录中，未覆盖".tl,
+      );
+    }
+    // Checked before anything is written into the folder.
+    if (_downloadManager.isDirectoryReferenced(folder.directoryName)) {
+      return RecoveryResult(
+        status: RecoveryStatus.failed,
+        message: "这个文件夹已被另一条下载记录使用".tl,
       );
     }
 

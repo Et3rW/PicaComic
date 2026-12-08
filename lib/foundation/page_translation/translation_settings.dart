@@ -232,6 +232,7 @@ class TranslationSettings extends ChangeNotifier {
         if (index == null) continue;
         _providers[index] = _providers[index].copyWith(key: incoming[i].key);
       }
+      _dropKeylessCopies();
     }
     _save();
   }

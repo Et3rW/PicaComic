@@ -302,4 +302,13 @@ void main() {
     expect(File('${target.path}/x/0.jpg').existsSync(), isTrue);
     expect(Directory('${target.path}/a').existsSync(), isFalse);
   });
+
+  test('a folder used by a record is found whatever its case', () async {
+    Directory(appDir).createSync(recursive: true);
+    writeDownloadDb(appDir);
+    await DownloadManager().init();
+    expect(DownloadManager().isDirectoryReferenced('a'), isTrue);
+    expect(DownloadManager().isDirectoryReferenced('A'), isTrue);
+    expect(DownloadManager().isDirectoryReferenced('b'), isFalse);
+  });
 }
