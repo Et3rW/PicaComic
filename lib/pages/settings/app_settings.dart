@@ -139,13 +139,67 @@ class SetDownloadFolderDialog extends StatefulWidget {
 }
 
 class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
-  final controller = TextEditingController();
+  // The path in use, so submitting unchanged reopens it rather than clearing
+  // it to the app folder.
+  final controller = TextEditingController(text: appdata.settings[22]);
   String current = appdata.settings[22];
-  bool transform = true;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  // Off when the chosen folder could not be found: going back to it should
+  // open it as it is, not fill it with the app folder used meanwhile.
+  bool transform = DownloadManager().unavailablePath == null;
+
+  /// A move in progress; a second tap would copy again.
+  bool _busy = false;
+
+  Future<void> _apply(String newPath) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      var oldPath = appdata.settings[22];
+      appdata.settings[22] = newPath;
+      // As chosen when submitted; the box cannot change meanwhile either.
+      var move = transform;
+      if (move) {
+        showToast(message: "正在复制文件".tl);
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
+      String res;
+      try {
+        res = await downloadManager.updatePath(newPath, transform: move);
+      } catch (e) {
+        res = e.toString();
+      }
+      if (res == "ok") {
+        hideAllMessages();
+        // Only this dialog, and only if it is still there.
+        if (mounted) Navigator.of(context).pop();
+        showToast(message: "更新成功".tl);
+        appdata.updateSettings();
+        StateController.findOrNull<DownloadPageLogic>()?.refresh();
+      } else {
+        appdata.settings[22] = oldPath;
+        showToast(message: res);
+        // The old folder may have gone too, leaving the app folder in use.
+        StateController.findOrNull<DownloadPageLogic>()?.refresh();
+        if (mounted && DownloadManager().unavailablePath != null) {
+          setState(() => transform = false);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SimpleDialog(
+    // Not closed halfway through a move.
+    return PopScope(canPop: !_busy, child: SimpleDialog(
       title: Text("设置下载目录".tl),
       children: [
         if (App.isDesktop || widget.haveManageFilesPermission)
@@ -158,6 +212,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   child: TextField(
                     controller: controller,
+                    enabled: !_busy,
                     decoration: InputDecoration(
                         border: const OutlineInputBorder(),
                         labelText: "路径".tl,
@@ -168,7 +223,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: CheckboxListTile(
                     value: transform,
-                    onChanged: (b) => setState(() {
+                    onChanged: _busy ? null : (b) => setState(() {
                       transform = b!;
                     }),
                     title: Text("转移数据".tl),
@@ -196,30 +251,15 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                 ),
                 Center(
                   child: FilledButton(
-                    onPressed: () async {
-                      if (controller.text == appdata.settings[22]) return;
+                    onPressed: _busy ? null : () async {
+                      // The same path again reopens it once it is back.
+                      if (controller.text == appdata.settings[22] &&
+                          DownloadManager().unavailablePath == null) {
+                        return;
+                      }
                       var directory = Directory(controller.text);
                       if (directory.existsSync() || controller.text == "") {
-                        var oldPath = appdata.settings[22];
-                        appdata.settings[22] = controller.text;
-                        if (transform) {
-                          showToast(message: "正在复制文件".tl);
-                          await Future.delayed(
-                              const Duration(milliseconds: 200));
-                        }
-                        var res = await downloadManager
-                            .updatePath(controller.text, transform: transform);
-                        if (res == "ok") {
-                          hideAllMessages();
-                          if (context.mounted) {
-                            context.pop();
-                          }
-                          showToast(message: "更新成功".tl);
-                          appdata.updateSettings();
-                        } else {
-                          appdata.settings[22] = oldPath;
-                          showToast(message: res);
-                        }
+                        await _apply(controller.text);
                       } else {
                         showToast(message: "目录不存在".tl);
                       }
@@ -247,7 +287,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                     title: Text("App数据目录".tl),
                     value: "",
                     groupValue: current,
-                    onChanged: (value) => setState(() {
+                    onChanged: _busy ? null : (value) => setState(() {
                           current = value!;
                         })),
                 for (int i = 0; i < widget.paths!.length; i++)
@@ -255,7 +295,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                       title: Text(widget.paths![i]),
                       value: widget.paths![i],
                       groupValue: current,
-                      onChanged: (value) => setState(() {
+                      onChanged: _busy ? null : (value) => setState(() {
                             current = value!;
                           })),
                 Padding(
@@ -263,18 +303,20 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   child: ListTile(
                     title: Text("允许储存权限".tl),
                     subtitle: Text("需要储存权限以选取任意目录".tl),
-                    onTap: () {
-                      const MethodChannel("pica_comic/settings")
-                          .invokeMethod("files");
-                      App.globalBack();
-                    },
+                    onTap: _busy
+                        ? null
+                        : () {
+                            const MethodChannel("pica_comic/settings")
+                                .invokeMethod("files");
+                            App.globalBack();
+                          },
                   ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: CheckboxListTile(
                     value: transform,
-                    onChanged: (b) => setState(() {
+                    onChanged: _busy ? null : (b) => setState(() {
                       transform = b!;
                     }),
                     title: Text("转移数据".tl),
@@ -305,25 +347,10 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
                   child: Center(
                     child: FilledButton(
                       child: Text("确认".tl),
-                      onPressed: () async {
-                        if (appdata.settings[22] != current) {
-                          var oldPath = appdata.settings[22];
-                          appdata.settings[22] = current;
-                          if (transform) {
-                            showToast(message: "正在复制文件".tl);
-                            await Future.delayed(
-                                const Duration(milliseconds: 200));
-                          }
-                          var res = await downloadManager.updatePath(current,
-                              transform: transform);
-                          if (res == "ok") {
-                            App.globalBack();
-                            showToast(message: "更新成功".tl);
-                            appdata.updateSettings();
-                          } else {
-                            appdata.settings[22] = oldPath;
-                            showToast(message: res);
-                          }
+                      onPressed: _busy ? null : () async {
+                        if (appdata.settings[22] != current ||
+                            DownloadManager().unavailablePath != null) {
+                          await _apply(current);
                         } else {
                           App.globalBack();
                         }
@@ -335,7 +362,7 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
             ),
           )
       ],
-    );
+    ));
   }
 }
 
@@ -689,6 +716,12 @@ void exportDataSetting(BuildContext context) async {
   if (chosen == null || chosen.isEmpty || !context.mounted) {
     return;
   }
+  // It would export the app folder used for now, not the downloads.
+  if (chosen.contains(UserDataCategory.downloads) &&
+      DownloadManager().unavailablePath != null) {
+    showToast(message: "请先处理无法访问的下载目录".tl);
+    return;
+  }
   _lastExportCategories = Set<UserDataCategory>.from(chosen);
   var dialog = showLoadingDialog(context, allowCancel: false);
   var res = await runExportData(chosen);
@@ -729,6 +762,11 @@ void importDataSetting(BuildContext context) async {
     ),
   );
   if (chosen == null || chosen.isEmpty || !context.mounted) {
+    return;
+  }
+  if (chosen.contains(UserDataCategory.downloads) &&
+      DownloadManager().unavailablePath != null) {
+    showToast(message: "请先处理无法访问的下载目录".tl);
     return;
   }
   final dialog = showLoadingDialog(context, allowCancel: false);

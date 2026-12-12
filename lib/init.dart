@@ -17,7 +17,6 @@ import 'package:pica_comic/tools/app_links.dart';
 import 'package:pica_comic/tools/background_service.dart';
 import 'package:pica_comic/tools/cache_auto_clear.dart';
 import 'package:pica_comic/tools/io_extensions.dart';
-import 'package:pica_comic/tools/io_tools.dart';
 import 'package:pica_comic/tools/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
@@ -71,7 +70,6 @@ Future<void> init() async {
         onStart,
       );
     }
-    await checkDownloadPath();
     await _checkOldData();
 
     await JsEngine().init();
@@ -86,6 +84,9 @@ Future<void> init() async {
       HistoryManager().init(),
       AppTranslation.init(),
     ]);
+    Future<void>.delayed(Duration.zero, () {
+      LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
+    });
     // nhentai 登录态同步:账号标记与实际会话保持一致(修复"显示已登录却 login required")
     if (NhentaiNetwork().logged) {
       if (nhentai.data['account'] == null) {

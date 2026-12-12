@@ -106,6 +106,12 @@ void main() {
       expect(g.link, galleryLink);
     });
 
+    test('a saved gallery keeps its tags', () async {
+      // Downloads store the gallery as JSON and read it back offline.
+      final g = (await EhNetwork().getGalleryInfo(galleryLink)).data;
+      expect(Gallery.fromJson(g.toJson()).tags, g.tags);
+    });
+
     test('values the reader and the API need', () async {
       final auth = (await EhNetwork().getGalleryInfo(galleryLink)).data.auth!;
       expect(auth['gid'], '4331550');

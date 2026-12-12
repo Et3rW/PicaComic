@@ -135,7 +135,7 @@ class Gallery with HistoryMixin{
     auth = json["auth"] == null ? null : Map<String,String>.from(json["auth"]),
     comments = []{
     for(var key in (json["tags"] as Map<String, dynamic>).keys){
-      tags["key"] = List<String>.from(json["tags"][key]);
+      tags[key] = List<String>.from(json["tags"][key]);
     }
   }
 

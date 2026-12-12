@@ -62,6 +62,7 @@ class TranslationSettings extends ChangeNotifier {
       ];
       _activeId = json['active'] as String?;
       _prompt = json['prompt'] is String ? json['prompt'] as String : '';
+      _dropKeylessCopies();
     } catch (_) {
       // A damaged file is treated as no settings.
     }
@@ -79,6 +80,83 @@ class TranslationSettings extends ChangeNotifier {
         'prompt': _prompt,
       };
 
+  /// For each of [incoming], where it is in the list: the entry with its id,
+  /// or else the same service added separately on another device (ids are
+  /// creation times, so they differ between devices). Each entry here is
+  /// taken by one at most, ids first, so two copies of one service (two
+  /// keys, say) stay two. Unmatched ones are left out of the result.
+  Map<int, int> _match(List<TranslatorProvider> incoming) {
+    var result = <int, int>{};
+    var taken = <int>{};
+    for (var i = 0; i < incoming.length; i++) {
+      var index = _providers.indexWhere((p) => p.id == incoming[i].id);
+      if (index >= 0 && taken.add(index)) result[i] = index;
+    }
+    // Copies with a key first: a keyless copy of the same service (left by
+    // older imports) must not take the entry here that the keyed one should
+    // update.
+    var order = [
+      for (var i = 0; i < incoming.length; i++)
+        if (incoming[i].key.trim().isNotEmpty) i,
+      for (var i = 0; i < incoming.length; i++)
+        if (incoming[i].key.trim().isEmpty) i,
+    ];
+    for (var i in order) {
+      if (result.containsKey(i)) continue;
+      for (var index = 0; index < _providers.length; index++) {
+        if (!taken.contains(index) &&
+            _providers[index].sameService(incoming[i])) {
+          taken.add(index);
+          result[i] = index;
+          break;
+        }
+      }
+    }
+    return result;
+  }
+
+  static List<TranslatorProvider> _providersIn(Map json) => [
+        if (json['providers'] is List)
+          for (var item in json['providers'] as List)
+            if (TranslatorProvider.fromJson(item) case var p?) p,
+      ];
+
+  /// A service without its key: a copy left by an import, which would fail
+  /// with 401. Google needs none, nor does a model served on this machine
+  /// or the local network (Ollama, LM Studio).
+  static bool _lacksKey(TranslatorProvider p) =>
+      p.kind != TranslatorKind.google &&
+      p.key.trim().isEmpty &&
+      !(p.kind == TranslatorKind.openai && _isLocal(p.url));
+
+  static bool _isLocal(String url) {
+    var host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+    if (host == 'localhost' || host == '::1' || host.endsWith('.local')) {
+      return true;
+    }
+    var parts = host.split('.').map(int.tryParse).toList();
+    if (parts.length != 4 || parts.contains(null)) return false;
+    var a = parts[0]!, b = parts[1]!;
+    return a == 127 ||
+        a == 10 ||
+        (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31);
+  }
+
+  /// Removes services that are a keyless copy of another entry with a key,
+  /// left behind by imports from before services were matched this way.
+  void _dropKeylessCopies() {
+    _providers.removeWhere((copy) {
+      if (!_lacksKey(copy)) return false;
+      var keyed = _providers
+          .where((p) => p.id != copy.id && !_lacksKey(p) && p.sameService(copy))
+          .firstOrNull;
+      if (keyed == null) return false;
+      if (_activeId == copy.id) _activeId = keyed.id;
+      return true;
+    });
+  }
+
   /// Takes on settings from a backup written by [toJson]. When [importSettings]
   /// is true, target, prompt, active provider, and provider configs are taken
   /// on (with keys only when [importKeys] is also true; a service saved without
@@ -95,39 +173,66 @@ class TranslationSettings extends ChangeNotifier {
         _targetCode = TargetLanguage.of(json['target'] as String).code;
       }
       if (json['prompt'] is String) _prompt = json['prompt'] as String;
-      if (json['providers'] is List) {
-        for (var item in json['providers'] as List) {
-          var provider = TranslatorProvider.fromJson(item);
-          if (provider == null) continue;
-          if (!importKeys) {
-            provider = provider.copyWith(key: '');
-          }
-          var index = _providers.indexWhere((p) => p.id == provider!.id);
-          if (index < 0) {
-            _providers.add(provider);
-            continue;
-          }
-          if (provider.key.isEmpty) {
-            provider = provider.copyWith(key: _providers[index].key);
-          }
-          _providers[index] = provider;
+      // The service in use here before this import: with none, the backup's
+      // own choice stands, whatever order its services come in.
+      var current = activeProvider;
+      // Ids of the backup's services that are known here under another id.
+      var localIds = <String, String>{};
+      var incoming = _providersIn(json);
+      // Matched against the entries from before this import only.
+      var matches = _match(incoming);
+      for (var i = 0; i < incoming.length; i++) {
+        var provider = incoming[i];
+        if (!importKeys) {
+          provider = provider.copyWith(key: '');
         }
+        var index = matches[i];
+        if (index == null) {
+          _providers.add(provider);
+          continue;
+        }
+        var local = _providers[index];
+        localIds[provider.id] = local.id;
+        if (provider.key.isEmpty) {
+          provider = provider.copyWith(key: local.key);
+        }
+        _providers[index] = provider.withId(local.id);
       }
       var active = json['active'];
-      if (active is String && _providers.any((p) => p.id == active)) {
-        _activeId = active;
-      }
-    } else if (importKeys) {
-      if (json['providers'] is List) {
-        for (var item in json['providers'] as List) {
-          var provider = TranslatorProvider.fromJson(item);
-          if (provider == null || provider.key.isEmpty) continue;
-          var index = _providers.indexWhere((p) => p.id == provider.id);
-          if (index >= 0) {
-            _providers[index] = _providers[index].copyWith(key: provider.key);
-          }
+      if (active is String) {
+        var next = _providers
+            .where((p) => p.id == (localIds[active] ?? active))
+            .firstOrNull;
+        // A keyless copy stands for the same service with its key here.
+        if (next != null && _lacksKey(next)) {
+          var target = next;
+          next = _providers
+                  .where((p) => !_lacksKey(p) && p.sameService(target))
+                  .firstOrNull ??
+              next;
+        }
+        // Never trade a service that has its key for a copy without one.
+        if (current != null) {
+          current = _providers.where((p) => p.id == current!.id).firstOrNull;
+        }
+        if (next != null &&
+            !(_lacksKey(next) && current != null && !_lacksKey(current))) {
+          _activeId = next.id;
         }
       }
+      _dropKeylessCopies();
+    } else if (importKeys) {
+      // Copies without a key would take the entries here that a copy with
+      // one should reach.
+      var incoming =
+          _providersIn(json).where((p) => p.key.isNotEmpty).toList();
+      var matches = _match(incoming);
+      for (var i = 0; i < incoming.length; i++) {
+        var index = matches[i];
+        if (index == null) continue;
+        _providers[index] = _providers[index].copyWith(key: incoming[i].key);
+      }
+      _dropKeylessCopies();
     }
     _save();
   }

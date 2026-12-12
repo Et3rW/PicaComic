@@ -134,9 +134,12 @@ abstract class DownloadingItem with _TransferSpeedMixin {
     if (file.existsSync()) {
       return;
     }
+    var key = _runtimeKey;
     var dio = logDio();
     var res = await dio.get<Uint8List>(cover,
         options: Options(responseType: ResponseType.bytes, headers: headers));
+    // Paused meanwhile, perhaps for a move of the download folder.
+    if (key != _runtimeKey) return;
     if (file.existsSync()) {
       file.deleteSync();
     }
@@ -151,10 +154,18 @@ abstract class DownloadingItem with _TransferSpeedMixin {
       onError?.call();
       _retryTimes = 0;
     } else {
+      var key = _runtimeKey;
       await Future.delayed(Duration(seconds: 2 << _retryTimes));
+      // Paused while waiting: stay paused.
+      if (key != _runtimeKey) return;
       start();
     }
   }
+
+  /// Called once the links of a fresh task are in hand and the task is still
+  /// running (not paused or cancelled meanwhile), before any page is
+  /// written. A resumed task has its links already and skips it.
+  FutureOr<void> onLinksReady(Map<int, List<String>> links) {}
 
   @mustCallSuper
   FutureOr<void> onStart() {
@@ -182,12 +193,15 @@ abstract class DownloadingItem with _TransferSpeedMixin {
     }
     if (_downloading["$ep$index"] == null ||
         _downloading["$ep$index"]!.error != null) {
+      var key = _runtimeKey;
       _downloading["$ep$index"] = _ImageDownloadWrapper(
         downloadImage(link),
         downloadTo,
         basename,
         onData,
         () {
+          // Paused meanwhile: start nothing new and leave the queue file.
+          if (key != _runtimeKey) return;
           updateInfo?.call();
           _scheduleTasks(ep, this.index);
         },
@@ -223,8 +237,19 @@ abstract class DownloadingItem with _TransferSpeedMixin {
           "下载中".tl, "${downloadManager.downloading.length} Tasks");
 
       // get image links and cover
-      links ??= await getLinks();
+      if (links == null) {
+        // Kept by the task only once onLinksReady has run for them: a task
+        // paused before that fetches them again, and cancelling it deletes
+        // nothing, since it has no links.
+        var fetched = await getLinks();
+        if (_runtimeKey != currentKey) return;
+        await onLinksReady(fetched);
+        if (_runtimeKey != currentKey) return;
+        links = fetched;
+      }
+      if (_runtimeKey != currentKey) return;
       await downloadCover();
+      if (_runtimeKey != currentKey) return;
       runRecorder();
 
       // download images
@@ -470,13 +495,20 @@ class _ImageDownloadWrapper {
         last = progress.currentBytes;
         if (progress.finished) {
           var data = progress.data ?? await progress.getFile().readAsBytes();
+          if (_canceled) break;
           if (data.isNotEmpty){
             var type = detectFileType(data);
-            var file = File("$path/$fileBaseName${type.ext}");
-            if (!await file.exists()) {
-              await file.create(recursive: true);
+            var name = "$fileBaseName${type.ext}";
+            // Written aside and renamed, so a pause or a folder move never
+            // finds a half-written page; the hidden name is not a page.
+            await Directory(path).create(recursive: true);
+            var part = File("$path/.$name.part");
+            await part.writeAsBytes(data);
+            if (_canceled) {
+              await part.delete();
+              break;
             }
-            await file.writeAsBytes(data);
+            await part.rename("$path/$name");
           }
           isFinished = true;
         }

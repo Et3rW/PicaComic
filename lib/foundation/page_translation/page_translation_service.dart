@@ -189,7 +189,11 @@ class PageTranslationService extends ChangeNotifier {
     try {
       shown = await translate(original, pageKey);
     } catch (e, s) {
-      var message = e is TranslationException ? e.message : '$e';
+      var message = e is TranslationException
+          ? e.failure == TranslationFailure.unauthorized
+              ? '$keyRejected${e.message}'
+              : e.message
+          : '$e';
       Log.error('Page Translation', '$e\n$s');
       _setStatus(keyFor(pageKey),
           PageTranslationStatus(PageTranslationState.failed, message));
@@ -198,6 +202,18 @@ class PageTranslationService extends ChangeNotifier {
     yield DownloadProgress(
         shown.length, shown.length, last.url, last.savePath, shown, last.ext);
   }
+
+  /// Starts the failure message of a page whose service turned down the API
+  /// key (401/403). Every other page would fail the same way, so background
+  /// translation stops at once.
+  static const keyRejected = 'Key rejected: ';
+
+  static bool isKeyRejected(String? message) =>
+      message?.startsWith(keyRejected) ?? false;
+
+  /// [message] as shown to the user, without the marker above.
+  static String? shownReason(String? message) =>
+      isKeyRejected(message) ? message!.substring(keyRejected.length) : message;
 
   /// Loads a page from [source] and translates it without showing it, so it
   /// is ready when the reader gets there. Returns null when the page is done

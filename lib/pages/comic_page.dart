@@ -600,8 +600,12 @@ class ComicPageLogic<T extends Object> extends StateController {
   int colorIndex = 0;
   bool? favoriteOnPlatform;
 
-  void get(Future<Res<T>> Function() loadData,
-      Future<bool> Function(T) loadFavorite, String Function() getId) async {
+  void get(
+    Future<Res<T>> Function() loadData,
+    Future<bool> Function(T) loadFavorite,
+    String Function() getId, {
+    VoidCallback? onDataLoaded,
+  }) async {
     var [res, _] = await Future.wait(
         [loadData(), Future.delayed(const Duration(milliseconds: 300))]);
     if (res.error) {
@@ -612,6 +616,7 @@ class ComicPageLogic<T extends Object> extends StateController {
       }
     } else {
       data = res.data;
+      onDataLoaded?.call();
       favorite = await loadFavorite(res.data);
     }
     loading = false;
@@ -757,6 +762,14 @@ abstract class BaseComicPage<T extends Object> extends StatelessWidget {
 
   FavoriteItem toLocalFavoriteItem();
 
+  void _refreshMarkInfoIfMarked() {
+    try {
+      if (LocalFavoritesManager().isInitialized) {
+        LocalFavoritesManager().refreshMarkInfoIfMarked(toLocalFavoriteItem());
+      }
+    } catch (_) {}
+  }
+
   bool? get favoriteOnPlatformInitial => null;
 
   String get downloadedId;
@@ -799,7 +812,12 @@ abstract class BaseComicPage<T extends Object> extends StatelessWidget {
             _logic.width = constraints.maxWidth;
             _logic.height = constraints.maxHeight;
             if (logic.loading) {
-              logic.get(loadData, loadFavorite, () => id);
+              logic.get(
+                loadData,
+                loadFavorite,
+                () => id,
+                onDataLoaded: _refreshMarkInfoIfMarked,
+              );
               return buildLoading(context);
             } else if (logic.message != null) {
               return NetworkError(

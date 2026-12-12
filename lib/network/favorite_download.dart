@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'package:pica_comic/tools/translations.dart';
 
 import 'package:pica_comic/foundation/image_manager.dart';
 import 'package:pica_comic/foundation/local_favorites.dart';
@@ -33,8 +34,9 @@ class FavoriteDownloading extends DownloadingItem{
 
   @override
   void start() async{
+    // onStart puts the real task in its place and starts it; after an
+    // error there is no task to start.
     await onStart();
-    downloadLogic.start();
   }
 
   @override
@@ -68,7 +70,28 @@ class FavoriteDownloading extends DownloadingItem{
         }
         case 4: {
           var htComic = await HtmangaNetwork().getComicInfo(comic.target);
-          downloadLogic = DownloadingHtComic(htComic.data, onFinish, onError, updateInfo, id);
+          if (htComic.error) throw Exception(htComic.errorMessage);
+          if (htComic.data.isCollection && !htComic.data.hasChapters) {
+            throw Exception("暂无章节".tl);
+          }
+          List<int>? downloadEps;
+          if (htComic.data.hasChapters) {
+            // Chapters already downloaded and still in place are left out:
+            // cancelling would delete their folders, and pages of another
+            // format would sit beside the old ones.
+            var kept = <int>[];
+            var existing = await DownloadManager().getComicOrNull(id);
+            if (existing is DownloadedHtComic) {
+              kept = stillDownloadedChapters(existing, htComic.data.chapters!);
+            }
+            downloadEps = [
+              for (var i = 0; i < htComic.data.chapters!.length; i++)
+                if (!kept.contains(i)) i,
+            ];
+          }
+          downloadLogic = DownloadingHtComic(
+              htComic.data, onFinish, onError, updateInfo, id,
+              downloadEps: downloadEps);
         }
         case 6: {
           var nhComic = await NhentaiNetwork().getComicInfo(comic.target);

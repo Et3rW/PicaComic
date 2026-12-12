@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'batch_translation.dart';
+import 'page_translation_service.dart';
 
 /// A chapter being translated in the background. It belongs to the app, not
 /// to the reader, so it goes on after the reader is closed.
@@ -128,7 +129,11 @@ class TranslationTasks extends ChangeNotifier {
       ep: ep,
       title: title,
       chapter: chapter,
-      batch: BatchTranslation(pages: pages, translatePage: translatePage),
+      batch: BatchTranslation(
+        pages: pages,
+        translatePage: translatePage,
+        stopsAt: PageTranslationService.isKeyRejected,
+      ),
       onFinished: onFinished,
     );
     _tasks.add(task);

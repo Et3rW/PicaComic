@@ -233,20 +233,22 @@ Future<void> eraseCache() async {
   return CacheManager().clear();
 }
 
-Future<void> copyDirectory(Directory source, Directory destination) async {
+/// Copies the contents of [source] into [destination]; names in [skip] are
+/// left out at the top level.
+Future<void> copyDirectory(Directory source, Directory destination,
+    {Set<String> skip = const {}}) async {
   try {
     List<FileSystemEntity> contents = source.listSync();
     for (FileSystemEntity content in contents) {
-      String newPath = destination.path +
-          Platform.pathSeparator +
-          content.path.split(Platform.pathSeparator).last;
+      if (skip.contains(content.name)) continue;
+      String newPath = destination.path + Platform.pathSeparator + content.name;
 
       if (content is File) {
         content.copySync(newPath);
       } else if (content is Directory) {
         Directory newDirectory = Directory(newPath);
-        newDirectory.createSync();
-        copyDirectory(content.absolute, newDirectory.absolute);
+        newDirectory.createSync(recursive: true);
+        await copyDirectory(content.absolute, newDirectory.absolute);
       }
     }
   } catch (e, s) {
@@ -276,18 +278,6 @@ Future<void> moveDirectory(Directory source, Directory destination) async {
   } catch (e, s) {
     LogManager.addLog(LogLevel.error, "IO", "$e\n$s");
     rethrow;
-  }
-}
-
-///检查下载目录是否可用, 不可用则重置
-Future<void> checkDownloadPath() async {
-  var path = appdata.settings[22];
-  if (path != "") {
-    var directory = Directory(path);
-    if (!directory.existsSync()) {
-      appdata.settings[22] = "";
-      appdata.updateSettings();
-    }
   }
 }
 
@@ -626,7 +616,9 @@ Future<String> exportDataToFile(
       );
     }
 
-    final downloadPath = categories.contains(UserDataCategory.downloads)
+    // Not the app folder used while the chosen one cannot be reached.
+    final downloadPath = categories.contains(UserDataCategory.downloads) &&
+            DownloadManager().unavailablePath == null
         ? DownloadManager().path
         : null;
 
@@ -1049,6 +1041,13 @@ Future<bool> importData([
       ? (Set<UserDataCategory>.from(available)
         ..remove(UserDataCategory.syncConfig))
       : available.intersection(categories);
+  // Downloads would go to the app folder used while the chosen folder
+  // cannot be reached, and stay there when it comes back.
+  if (DownloadManager().unavailablePath != null &&
+      effective.remove(UserDataCategory.downloads)) {
+    LogManager.addLog(LogLevel.warning, "importData",
+        "downloads skipped: the download folder cannot be reached");
+  }
   if (effective.isEmpty) {
     return true;
   }
@@ -1169,6 +1168,11 @@ Future<bool> importData([
   }
   if (importHistory) {
     await HistoryManager().tryUpdateDb();
+  }
+  if ((importLocalFavorites || importHistory) &&
+      LocalFavoritesManager().isInitialized) {
+    LocalFavoritesManager()
+        .backfillMarkedComicsInfo(save: false, forceRecheck: true);
   }
   return true;
 }

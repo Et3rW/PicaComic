@@ -76,7 +76,9 @@ class CustomDownloadedItem extends DownloadedItem {
   CustomDownloadedItem.fromJson(Map<String, dynamic> json)
       : comicSize = json["comicSize"],
         downloadedEps = List<int>.from(json["downloadedEps"]),
-        chapters = Map<String, String>.from(json["chapters"]),
+        chapters = json["chapters"] == null
+            ? null
+            : Map<String, String>.from(json["chapters"]),
         id = json["id"],
         name = json["name"],
         subTitle = json["subTitle"],

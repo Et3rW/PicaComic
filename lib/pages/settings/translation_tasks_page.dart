@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
 import 'package:pica_comic/tools/translations.dart';
 
@@ -131,7 +132,10 @@ class _TaskTile extends StatelessWidget {
     } else if (task.isRunning) {
       state = '正在翻译'.tl;
     } else if (batch.stopReason != null) {
-      state = '${'翻译连续失败, 已停止'.tl}: ${batch.stopReason}';
+      var reason = PageTranslationService.isKeyRejected(batch.stopReason)
+          ? 'API key无效或为空, 请到翻译设置里检查'.tl
+          : '翻译连续失败, 已停止'.tl;
+      state = '$reason: ${PageTranslationService.shownReason(batch.stopReason)}';
     } else {
       state = '已完成'.tl;
     }

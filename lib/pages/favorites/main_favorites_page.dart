@@ -17,6 +17,7 @@ import "../../tools/io_tools.dart";
 import "local_favorites.dart";
 import "local_favorites_marks.dart";
 import "local_search_page.dart";
+import "marked_comics_page.dart";
 import "network_favorite_page.dart";
 import "network_search_page.dart";
 import "random_favorite.dart";
@@ -564,6 +565,9 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
               () => App.to(context, () => const LocalSearchPage())),
           buildItem("排序".tl, Icons.reorder, () {
             context.to(() => const _FoldersReorderPage());
+          }),
+          buildItem("已标记".tl, Icons.bookmarks_outlined, () {
+            context.to(() => const MarkedComicsPage());
           }),
           buildItem("标记".tl, Icons.label_outline, () {
             context.to(() => const MarkLabelsManagePage());

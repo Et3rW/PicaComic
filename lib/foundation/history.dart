@@ -184,6 +184,9 @@ class HistoryManager {
       cache == null ? (cache = HistoryManager.create()) : cache!;
 
   late Database _db;
+  bool _initialized = false;
+
+  bool get isInitialized => _initialized;
 
   int get length => _db.select("select count(*) from history;").first[0] as int;
 
@@ -276,6 +279,7 @@ class HistoryManager {
     }
 
     ImageFavoriteManager.init();
+    _initialized = true;
   }
 
   void readDataFromJson(List<dynamic> json) {

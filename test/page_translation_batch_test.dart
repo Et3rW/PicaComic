@@ -67,6 +67,38 @@ void main() {
     expect(batch.stopReason, 'wrong key');
   });
 
+  test('a rejected key stays the reason when another page fails after', () async {
+    var batch = BatchTranslation(
+      pages: [0, 1, 2, 3],
+      stopAfterFailures: 2,
+      stopsAt: (error) => error.startsWith('Key rejected'),
+      translatePage: (page) async {
+        if (page == 0) return 'Key rejected: HTTP 401';
+        // Still on its way when the key was rejected.
+        await Future.delayed(const Duration(milliseconds: 10));
+        return 'timeout';
+      },
+    );
+    await batch.run();
+    expect(batch.stopReason, 'Key rejected: HTTP 401');
+  });
+
+  test('a rejected key stops it at once', () async {
+    var tried = <int>[];
+    var batch = BatchTranslation(
+      pages: List.generate(10, (i) => i),
+      parallel: 1,
+      stopsAt: (error) => error.startsWith('key'),
+      translatePage: (page) async {
+        tried.add(page);
+        return page == 0 ? 'timeout' : 'key: HTTP 401';
+      },
+    );
+    await batch.run();
+    expect(tried, [0, 1]);
+    expect(batch.stopReason, 'key: HTTP 401');
+  });
+
   test('cancelling starts no more pages', () async {
     var started = <int>[];
     var gate = Completer<void>();
