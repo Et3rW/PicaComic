@@ -303,12 +303,18 @@ class PageTranslationService extends ChangeNotifier {
             vertical: blocks[i].vertical,
             background: blocks[i].background,
             foreground: blocks[i].foreground,
+            bubble: blocks[i].bubble,
           ),
     ]);
   }
 
   /// [stored]'s blocks in the coordinates of a [width] x [height] page, in
   /// case the page was decoded at another size than when it was recognized.
+  @visibleForTesting
+  static List<TranslatedBlock> scaled(
+          StoredPage stored, int width, int height) =>
+      _scaled(stored, width, height);
+
   static List<TranslatedBlock> _scaled(StoredPage stored, int width, int height) {
     if (stored.width == width && stored.height == height) return stored.blocks;
     var sx = width / stored.width, sy = height / stored.height;
@@ -323,6 +329,7 @@ class PageTranslationService extends ChangeNotifier {
           vertical: block.vertical,
           background: block.background,
           foreground: block.foreground,
+          bubble: block.bubble != null ? scale(block.bubble!) : null,
         ),
     ];
   }

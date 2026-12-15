@@ -1,37 +1,71 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'bubble_detector.dart';
 import 'ocr_types.dart';
 import 'ort.dart';
 
 /// Finds lines of text on a page with a DBNet model (PP-OCR detection).
 ///
 /// The model answers with a probability map the size of its input; connected
-/// areas above [_pixelThreshold] become boxes, which are then grown outwards
+/// areas above [pixelThreshold] become boxes, which are then grown outwards
 /// because the model marks only the core of each line.
 class TextDetector {
-  TextDetector(this._session);
+  TextDetector(
+    this._session, {
+    this.maxSide = defaultMaxSide,
+    this.pixelThreshold = defaultPixelThreshold,
+    this.boxThreshold = defaultBoxThreshold,
+    this.unclipRatio = defaultUnclipRatio,
+  });
 
   final OrtSession _session;
 
   /// Longest side fed to the model. Larger pages are scaled down.
-  static const maxSide = 1280;
-
-  static const _pixelThreshold = 0.3;
-  static const _boxThreshold = 0.55;
+  final int maxSide;
+  final double pixelThreshold;
+  final double boxThreshold;
 
   /// How far a box grows, as area * ratio / perimeter on each side.
-  static const _unclipRatio = 1.6;
+  final double unclipRatio;
 
-  List<PixelRect> detect(RgbaImage image) {
+  static const defaultMaxSide = 1280;
+  static const defaultPixelThreshold = 0.3;
+  static const defaultBoxThreshold = 0.55;
+  static const defaultUnclipRatio = 1.6;
+
+  /// Thresholds tuned for PP-OCRv6 tiny detection.
+  static const v6PixelThreshold = 0.3;
+  static const v6BoxThreshold = 0.6;
+  static const v6UnclipRatio = 1.5;
+
+  List<PixelRect> detect(RgbaImage image) =>
+      [for (var (rect, _) in detectScored(image)) rect];
+
+  List<(PixelRect, double)> detectScored(RgbaImage image) {
     var scale = math.min(1.0, maxSide / math.max(image.width, image.height));
     // The network needs both sides to be multiples of 32.
     var w = math.max(32, (image.width * scale / 32).round() * 32);
     var h = math.max(32, (image.height * scale / 32).round() * 32);
     var input = prepare(image, w, h);
     var output = _session.run(input, [1, 3, h, w]).data;
-    return boxesFromMap(output, w, h, image.width, image.height);
+    return scoredBoxesFromMap(
+      output,
+      w,
+      h,
+      image.width,
+      image.height,
+      pixelThreshold: pixelThreshold,
+      boxThreshold: boxThreshold,
+      unclipRatio: unclipRatio,
+    );
   }
+
+  /// Runs detection with automatic long-strip tiling, stitching and dedup.
+  List<PixelRect> detectTiled(RgbaImage image) =>
+      [for (var (rect, _) in runTiledLineDetect(image, detectScored)) rect];
+
+  void close() => _session.close();
 
   /// Resizes to [w] x [h] and normalizes into planar B, G, R floats, the layout
   /// the model was trained with.
@@ -73,13 +107,46 @@ class TextDetector {
   /// Turns a [w] x [h] probability map into boxes in the coordinates of an
   /// image of [imageWidth] x [imageHeight].
   static List<PixelRect> boxesFromMap(
-      Float32List map, int w, int h, int imageWidth, int imageHeight) {
+    Float32List map,
+    int w,
+    int h,
+    int imageWidth,
+    int imageHeight, {
+    double pixelThreshold = defaultPixelThreshold,
+    double boxThreshold = defaultBoxThreshold,
+    double unclipRatio = defaultUnclipRatio,
+  }) =>
+      [
+        for (var (rect, _) in scoredBoxesFromMap(
+          map,
+          w,
+          h,
+          imageWidth,
+          imageHeight,
+          pixelThreshold: pixelThreshold,
+          boxThreshold: boxThreshold,
+          unclipRatio: unclipRatio,
+        ))
+          rect,
+      ];
+
+  /// Same as [boxesFromMap], keeping each box's mean probability score.
+  static List<(PixelRect, double)> scoredBoxesFromMap(
+    Float32List map,
+    int w,
+    int h,
+    int imageWidth,
+    int imageHeight, {
+    double pixelThreshold = defaultPixelThreshold,
+    double boxThreshold = defaultBoxThreshold,
+    double unclipRatio = defaultUnclipRatio,
+  }) {
     var scaleX = imageWidth / w, scaleY = imageHeight / h;
     var seen = Uint8List(w * h);
     var stack = <int>[];
-    var boxes = <PixelRect>[];
+    var boxes = <(PixelRect, double)>[];
     for (var start = 0; start < w * h; start++) {
-      if (seen[start] != 0 || map[start] < _pixelThreshold) continue;
+      if (seen[start] != 0 || map[start] < pixelThreshold) continue;
       seen[start] = 1;
       stack.add(start);
       var left = w, top = h, right = 0, bottom = 0;
@@ -101,7 +168,7 @@ class TextDetector {
             var nx = px + dx;
             if (nx < 0 || nx >= w) continue;
             var n = ny * w + nx;
-            if (seen[n] == 0 && map[n] >= _pixelThreshold) {
+            if (seen[n] == 0 && map[n] >= pixelThreshold) {
               seen[n] = 1;
               stack.add(n);
             }
@@ -109,14 +176,18 @@ class TextDetector {
         }
       }
       var bw = right - left + 1, bh = bottom - top + 1;
-      if (math.min(bw, bh) < 3 || sum / count < _boxThreshold) continue;
-      var grow = bw * bh * _unclipRatio / (2 * (bw + bh));
-      boxes.add(PixelRect(
-        ((left - grow) * scaleX).floor(),
-        ((top - grow) * scaleY).floor(),
-        ((right + 1 + grow) * scaleX).ceil(),
-        ((bottom + 1 + grow) * scaleY).ceil(),
-      ).clamp(imageWidth, imageHeight));
+      var score = sum / count;
+      if (math.min(bw, bh) < 3 || score < boxThreshold) continue;
+      var grow = bw * bh * unclipRatio / (2 * (bw + bh));
+      boxes.add((
+        PixelRect(
+          ((left - grow) * scaleX).floor(),
+          ((top - grow) * scaleY).floor(),
+          ((right + 1 + grow) * scaleX).ceil(),
+          ((bottom + 1 + grow) * scaleY).ceil(),
+        ).clamp(imageWidth, imageHeight),
+        score,
+      ));
     }
     return boxes;
   }

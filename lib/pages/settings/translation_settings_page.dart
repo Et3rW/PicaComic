@@ -158,11 +158,32 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
   Widget _buildModels(bool supported) {
     String subtitle;
     Widget? trailing;
+    var downloadTotal = models.downloadTotal;
     if (models.isDownloading) {
       subtitle = '${'下载中'.tl} ${_megabytes(models.received)} / '
-          '${_megabytes(ModelStore.totalBytes)} MB';
+          '${_megabytes(downloadTotal)} MB';
       trailing = TextButton(
           onPressed: models.cancelDownload, child: Text('取消'.tl));
+    } else if (models.canUpgrade) {
+      subtitle = models.error != null
+          ? '${'下载失败'.tl}: ${models.error}'
+          : '有新的气泡检测模型, 找字更准, 约 @n MB'
+              .tlParams({'n': _megabytes(downloadTotal)});
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            onPressed: () => showConfirmDialog(
+                context, '删除文字识别模型'.tl, '删除后需要重新下载才能翻译'.tl, models.remove),
+            child: Text('删除'.tl),
+          ),
+          const SizedBox(width: 4),
+          FilledButton.tonal(
+            onPressed: supported ? models.download : null,
+            child: Text('更新'.tl),
+          ),
+        ],
+      );
     } else if (models.isInstalled) {
       subtitle = '已安装, 占用 @n MB'
           .tlParams({'n': _megabytes(models.installedBytes)});
@@ -175,7 +196,7 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
       subtitle = models.error != null
           ? '${'下载失败'.tl}: ${models.error}'
           : '未安装, 约 @n MB'
-              .tlParams({'n': _megabytes(ModelStore.totalBytes)});
+              .tlParams({'n': _megabytes(downloadTotal)});
       trailing = FilledButton.tonal(
         onPressed: supported ? models.download : null,
         child: Text('下载'.tl),
@@ -194,7 +215,9 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: LinearProgressIndicator(
-              value: (models.received / ModelStore.totalBytes).clamp(0.0, 1.0),
+              value: downloadTotal > 0
+                  ? (models.received / downloadTotal).clamp(0.0, 1.0)
+                  : null,
             ),
           ),
       ],

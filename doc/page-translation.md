@@ -12,13 +12,14 @@
 
 ## 一页是怎么翻译的
 
-1. **找字**：文字检测模型标出每一行字的位置（`text_detector.dart`）。
-2. **读字**：文字识别模型读出每一行。竖排的列先转成横的再读（`text_recognizer.dart`）。
-3. **合并**：相邻的行合成一个对话框，定出阅读顺序，取出气泡颜色和文字颜色（`text_blocks.dart`）。
-4. **翻译**：已经是目标语言的对话框跳过，其余的文字一次发给翻译服务（`translator.dart`）。
-5. **重画**：在每个对话框上盖一块气泡颜色的底，把译文排进去，字号不超过原来的字（`page_renderer.dart`）。
+1. **找气泡和文本区**：气泡检测模型先标出页面上的对白气泡、气泡内文字区和气泡外文字区（`bubble_detector.dart`）。宽高比超过 2.2 的长条图会切成有重叠的几段分别检测，再在切口处拼接和去重。
+2. **补找文字行**：文字检测模型（PP-OCRv6 tiny）再跑一遍，标出每一行字的位置，长条图同样分块检测并拼接（`text_detector.dart`）。
+3. **归组与合并**：把文字行归到对应的文本区；同一气泡里挨着的文本区合并成一块；没有被文本区盖住的文字行按所在气泡或行距规则补成额外块（`text_blocks.dart`）。
+4. **读字与过滤**：文字识别模型读出每一行，竖排的列先转成横的再读（`text_recognizer.dart`）。块内极低把握的单行不进原文但保留位置；按块来源分别过把握门槛（气泡内文字 0.5、气泡外文字 0.6、第二遍补漏 0.75），再筛掉纯标点和单字母，最后按漫画阅读顺序排序并采样气泡色与字色。
+5. **翻译**：已经是目标语言的对话框跳过，其余的文字一次发给翻译服务（`translator.dart`）。
+6. **重画**：在每个对话框上盖一块气泡颜色的底，把译文排进去，字号不超过原来的字（`page_renderer.dart`）。
 
-第 1 到 3 步在单独的 isolate 里运行（`ocr_engine.dart`），不卡界面。整个流程由 `page_translation_service.dart` 调度。
+第 1 到 4 步在单独的 isolate 里运行（`ocr_engine.dart`），不卡界面。整个流程由 `page_translation_service.dart` 调度。仅安装了旧检测模型（`det.onnx`）或气泡模型加载/运行出错时，自动退回“单遍文字检测 + 行距分组”的旧流程，不会导致整页无法翻译。
 
 ## 保存了什么
 
@@ -30,14 +31,17 @@
 
 ## 模型
 
-不随安装包分发，在设置里下载，共约 21 MB，放在应用数据目录的 `translation_models/`。
+不随安装包分发，在设置里下载，新装共约 30 MB，放在应用数据目录的 `translation_models/`。
 
-| 文件 | 模型 | 来源 |
-| --- | --- | --- |
-| `det.onnx` | PP-OCRv4 mobile 文字检测 | RapidOCR 发布的 ONNX 版本，HuggingFace `SWHL/RapidOCR` 及其镜像 |
-| `rec.onnx`、`dict.txt` | PP-OCRv5 mobile 文字识别，支持简繁中文、日文、英文，横排和竖排 | RapidOCR 发布的 ONNX 版本，ModelScope `RapidAI/RapidOCR` |
+| 文件 | 大小 | 模型 | 来源 |
+| --- | --- | --- | --- |
+| `bubble.onnx` | 11.1 MB | comic-text-and-bubble-detector (`detector-v4-s_int8.onnx`) | HuggingFace `ogkalu/comic-text-and-bubble-detector`（及其镜像），固定修订并校验大小与 SHA-256 |
+| `det6.onnx` | 1.8 MB | PP-OCRv6 tiny 文字检测 (`inference.onnx`) | HuggingFace `PaddlePaddle/PP-OCRv6_tiny_det_onnx`（及其镜像），固定修订并校验大小与 SHA-256 |
+| `rec.onnx`、`dict.txt` | 16.7 MB | PP-OCRv5 mobile 文字识别，支持简繁中文、日文、英文，横排和竖排 | RapidOCR 发布的 ONNX 版本，ModelScope `RapidAI/RapidOCR` |
 
-模型来自 PaddleOCR 项目，Apache-2.0 许可。
+老版本已经下载过旧检测模型 `det.onnx`（PP-OCRv4 mobile）的用户仍可照常翻译；设置页会提示可更新气泡检测模型（仅补下 `bubble.onnx` 和 `det6.onnx`，约 12.9 MB），全部校验通过后自动清理不再使用的 `det.onnx`。
+
+上述四个模型均采用 Apache-2.0 许可，完整来源、修订与许可声明见 [third-party-notices.md](third-party-notices.md)。
 
 运行模型用 ONNX Runtime。`ort.dart` 通过 FFI 直接调用它的 C 接口，没有用 Flutter 插件。运行库只在 Android 的构建里引入（`android/app/build.gradle` 里的 `onnxruntime-android`），所以**目前只有 Android 能用**，iOS 和 macOS 的安装包不受影响，设置页会显示“暂不支持”。
 
@@ -57,19 +61,19 @@
 
 ## 测试
 
-- `test/page_translation_*_test.dart`：检测和识别里的计算、对话框合并、各接口格式的请求和回答、整页流程（识别结果由测试提供，翻译服务是替身，解码和绘制是真的）。随 `flutter test` 运行。
-- `test/page_translation_ocr_test.dart`：用真实模型读样例页面。需要桌面版的 ONNX Runtime 和模型文件，默认跳过：
+- `test/page_translation_*_test.dart`：检测、气泡输出换算与长图切段拼接、归块合并与把握门槛、模型下载与升级、各接口格式的请求和回答、整页流程（识别结果由测试提供，翻译服务是替身，解码和绘制是真的）。随 `flutter test` 运行。
+- `test/page_translation_ocr_test.dart`：用真实模型跑新旧两条流程读样例页面，以及可选的多页对照测试。需要桌面版的 ONNX Runtime 和模型文件，默认跳过：
 
   ```bash
   PICA_ORT_LIB=/path/to/libonnxruntime.dylib PICA_OCR_MODELS=/path/to/models flutter test test/page_translation_ocr_test.dart
   ```
 
-  `models` 目录里放 `det.onnx`、`rec_zh.onnx`（即上表的 `rec.onnx`）和 `dict_zh.txt`。
+  `models` 目录里放 `bubble.onnx`、`det6.onnx`、`rec_zh.onnx`（即上表的 `rec.onnx`）、`dict_zh.txt`（以及用于测旧流程的 `det.onnx`）。额外提供 `PICA_OCR_PAGES=/path/to/pages_and_jsons` 时，会对目录内每张图跑一遍新流程并打印与参考 JSON 的块数差异。
 
 ## 已知限制
 
 - 只有 Android，而且只有 arm64-v8a 设备。x86_64 的运行库（约 23 MB）没有打进安装包，模拟器和 x86 设备上会显示“暂不支持”。
-- 原来的字是被一块底色盖住的，没有按画面补全。气泡是纯色时看不出来，压在画面上的字会留下一块色块。
-- 手写体、艺术字和拟声词识别率低，识别把握不大的行会被丢掉。
+- 原来的字目前仍是用一块底色盖住的，尚未按画面擦字或按气泡形状重排。气泡是纯色时看不出来，压在画面上的字会留下一块色块。
+- 识别模型仍是通用文档 OCR，手写体、艺术字、拟声词以及日文竖排里的长音符和小假名容易读错或漏掉；把握不足的框会被丢掉。
 - 没有跨页的译名表，同一个人名在不同页可能译法不同。
 - 画好的页面是 PNG，比原图大，会多占一些图片缓存。

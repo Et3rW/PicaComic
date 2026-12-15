@@ -17,6 +17,7 @@ class TranslatedBlock {
     required this.vertical,
     required this.background,
     required this.foreground,
+    this.bubble,
   });
 
   final PixelRect rect;
@@ -29,6 +30,9 @@ class TranslatedBlock {
   final int background;
   final int foreground;
 
+  /// Enclosing speech bubble box when detected by the bubble model.
+  final PixelRect? bubble;
+
   Map<String, dynamic> toJson() => {
         'rect': rect.toList(),
         'lines': [for (var line in lineRects) line.toList()],
@@ -37,6 +41,7 @@ class TranslatedBlock {
         'vertical': vertical,
         'background': background,
         'foreground': foreground,
+        if (bubble != null) 'bubble': bubble!.toList(),
       };
 
   static TranslatedBlock fromJson(Map<dynamic, dynamic> json) =>
@@ -51,6 +56,9 @@ class TranslatedBlock {
         vertical: json['vertical'] as bool,
         background: json['background'] as int,
         foreground: json['foreground'] as int,
+        bubble: json['bubble'] != null
+            ? PixelRect.fromList(json['bubble'] as List)
+            : null,
       );
 }
 

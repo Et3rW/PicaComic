@@ -350,4 +350,68 @@ void main() {
       expect(layout.painter.text!.style!.fontSize, 9);
     });
   });
+
+  group('TranslatedBlock bubble field persistence and scaling', () {
+    test('toJson writes bubble only when set and reads legacy records', () {
+      final withBubble = TranslatedBlock(
+        rect: const PixelRect(20, 30, 120, 90),
+        lineRects: const [PixelRect(25, 35, 115, 60)],
+        original: 'Hi',
+        translation: '你好',
+        vertical: false,
+        background: 0xFFFFFF,
+        foreground: 0x000000,
+        bubble: const PixelRect(10, 15, 140, 110),
+      );
+      final encoded = withBubble.toJson();
+      expect(encoded['bubble'], [10, 15, 140, 110]);
+      final decoded = TranslatedBlock.fromJson(encoded);
+      expect(decoded.bubble?.toList(), [10, 15, 140, 110]);
+
+      final withoutBubble = TranslatedBlock(
+        rect: const PixelRect(20, 30, 120, 90),
+        lineRects: const [PixelRect(25, 35, 115, 60)],
+        original: 'Hi',
+        translation: '你好',
+        vertical: false,
+        background: 0xFFFFFF,
+        foreground: 0x000000,
+      );
+      final legacyJson = withoutBubble.toJson();
+      expect(legacyJson.containsKey('bubble'), isFalse);
+      expect(TranslatedBlock.fromJson(legacyJson).bubble, isNull);
+    });
+
+    test('service keeps bubble in TranslationStore and scales it with page',
+        () async {
+      recognized = [
+        OcrBlock(
+          rect: const PixelRect(120, 130, 380, 210),
+          lineRects: const [PixelRect(120, 130, 380, 160)],
+          text: 'WHAT ARE YOU DOING?',
+          vertical: false,
+          background: 0xFFFFFF,
+          foreground: 0x0A0A0A,
+          bubble: const PixelRect(100, 100, 400, 240),
+        ),
+        block([490, 730, 730, 756], 'LATER THAT DAY'),
+      ];
+      answerWith(['你在做什么？', '当天晚些时候']);
+      await service.translate(page, 'comic/bubble/0');
+
+      final stored = service.store.get(service.keyFor('comic/bubble/0'))!;
+      expect(stored.blocks, hasLength(2));
+      expect(stored.blocks[0].bubble?.toList(), [100, 100, 400, 240]);
+      expect(stored.blocks[1].bubble, isNull);
+
+      final half = PageTranslationService.scaled(
+        stored,
+        stored.width ~/ 2,
+        stored.height ~/ 2,
+      );
+      expect(half[0].rect.toList(), [60, 65, 190, 105]);
+      expect(half[0].bubble?.toList(), [50, 50, 200, 120]);
+      expect(half[1].bubble, isNull);
+    });
+  });
 }
