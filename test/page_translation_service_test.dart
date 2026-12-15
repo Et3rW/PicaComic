@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -140,7 +141,7 @@ void main() {
     answerWith(['甲', '乙']);
     final first = await service.translate(page, 'comic/1/1');
     final before = requests();
-    await CacheManager().delete(service.keyFor('comic/1/1'));
+    await CacheManager().delete(service.renderKeyFor('comic/1/1'));
     final second = await service.translate(page, 'comic/1/1');
     expect(second, first);
     expect(requests(), before);
@@ -412,6 +413,225 @@ void main() {
       expect(half[0].rect.toList(), [60, 65, 190, 105]);
       expect(half[0].bubble?.toList(), [50, 50, 200, 120]);
       expect(half[1].bubble, isNull);
+    });
+  });
+
+  group('render cache invalidation, settings and per-block fallback', () {
+    test('legacy cached image under keyFor is redrawn without OCR or API calls',
+        () async {
+      // Simulate an older app version that saved translations in store and
+      // cached the rendered PNG under the legacy `keyFor` cache key.
+      const pageKey = 'comic/legacy/0';
+      final storeKey = service.keyFor(pageKey);
+      service.store.put(
+        storeKey,
+        StoredPage(800, 1100, [
+          TranslatedBlock(
+            rect: const PixelRect(119, 130, 385, 212),
+            lineRects: const [PixelRect(119, 130, 385, 170)],
+            original: 'WHAT ARE YOU DOING HERE?',
+            translation: '你在这里做什么？',
+            vertical: false,
+            background: 0xFFFFFF,
+            foreground: 0x0A0A0A,
+            // Legacy record: no bubble box.
+            bubble: null,
+          ),
+        ]),
+      );
+      final staleBytes = Uint8List.fromList([1, 2, 3, 4]);
+      await CacheManager().writeCache(storeKey, staleBytes);
+
+      final before = requests();
+      final rendered = await service.translate(page, pageKey);
+      expect(rendered, isNot(staleBytes));
+      expect(rendered, isNot(page));
+      // Neither OCR nor the translation service ran.
+      expect(ocrRuns, 0);
+      expect(requests(), before);
+
+      final decoded = await decode(rendered);
+      expect([decoded.width, decoded.height], [800, 1100]);
+      decoded.dispose();
+    });
+
+    test('changing orientation or lettering mode redraws without OCR or API calls and forget clears all variants',
+        () async {
+      const pageKey = 'comic/settings/0';
+      recognized = [
+        OcrBlock(
+          rect: const PixelRect(119, 130, 385, 212),
+          lineRects: const [PixelRect(119, 130, 385, 170)],
+          text: 'WHAT ARE YOU DOING HERE?',
+          vertical: true,
+          background: 0xFFFFFF,
+          foreground: 0x0A0A0A,
+          bubble: const PixelRect(95, 105, 410, 240),
+        ),
+      ];
+      answerWith(['你在这里做什么？']);
+
+      final before = requests();
+      final eraseAuto = await service.translate(page, pageKey);
+      expect(ocrRuns, 1);
+      expect(requests() - before, 1);
+
+      // Switch to cover mode: redrawn from stored text, no OCR or API call.
+      settings.setLetteringMode(TranslationLetteringMode.cover);
+      final coverAuto = await service.translate(page, pageKey);
+      expect(coverAuto, isNot(eraseAuto));
+      expect(ocrRuns, 1);
+      expect(requests() - before, 1);
+
+      // Switch orientation to always horizontal: redrawn again, no OCR or API.
+      settings.setLetteringMode(TranslationLetteringMode.erase);
+      settings.setOrientation(TranslationOrientation.horizontal);
+      final eraseHoriz = await service.translate(page, pageKey);
+      expect(ocrRuns, 1);
+      expect(requests() - before, 1);
+      expect(eraseHoriz, isNot(coverAuto));
+
+      // `forget` invalidates every render variant in CacheManager.
+      final keyEraseHoriz = service.renderKeyFor(pageKey);
+      settings.setLetteringMode(TranslationLetteringMode.cover);
+      final keyCoverHoriz = service.renderKeyFor(pageKey);
+      settings.setLetteringMode(TranslationLetteringMode.erase);
+      settings.setOrientation(TranslationOrientation.followOriginal);
+      final keyEraseAuto = service.renderKeyFor(pageKey);
+
+      await service.forget(pageKey);
+      expect(await CacheManager().findCache(keyEraseAuto), isNull);
+      expect(await CacheManager().findCache(keyEraseHoriz), isNull);
+      expect(await CacheManager().findCache(keyCoverHoriz), isNull);
+    });
+
+    test('changing layout settings mid-translation reuses the in-flight OCR and API call',
+        () async {
+      const pageKey = 'comic/dedup/0';
+      final gate = Completer<void>();
+      var gatedOcr = 0;
+      final gatedService = PageTranslationService(
+        settings: settings,
+        models: models,
+        store: service.store,
+        readText: (_, __) async {
+          gatedOcr++;
+          await gate.future;
+          return [
+            OcrBlock(
+              rect: const PixelRect(119, 130, 385, 212),
+              lineRects: const [PixelRect(119, 130, 385, 170)],
+              text: 'WHAT ARE YOU DOING HERE?',
+              vertical: true,
+              background: 0xFFFFFF,
+              foreground: 0x0A0A0A,
+              bubble: const PixelRect(95, 105, 410, 240),
+            ),
+          ];
+        },
+      );
+      answerWith(['你在这里做什么？']);
+      final before = requests();
+
+      // Start translation in erase + followOriginal mode (pauses at `gate`).
+      final first = gatedService.translate(page, pageKey);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // User changes lettering mode while OCR/translation is still running.
+      settings.setLetteringMode(TranslationLetteringMode.cover);
+      final second = gatedService.translate(page, pageKey);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      gate.complete();
+      final results = await Future.wait([first, second]);
+      expect(results[0], isNotEmpty);
+      expect(results[1], isNotEmpty);
+      expect(results[0], isNot(results[1]));
+      // OCR and the paid translation API ran only once for this page.
+      expect(gatedOcr, 1);
+      expect(requests() - before, 1);
+    });
+
+    test('renders both legacy records (no bubble) and bubble records', () async {
+      final decoded = await decodePage(page);
+      addTearDown(decoded.dispose);
+      final blocks = [
+        TranslatedBlock(
+          rect: const PixelRect(119, 130, 385, 212),
+          lineRects: const [PixelRect(119, 130, 385, 170)],
+          original: 'WHAT ARE YOU DOING HERE?',
+          translation: '你在这里做什么？',
+          vertical: false,
+          background: 0xFFFFFF,
+          foreground: 0x0A0A0A,
+          bubble: null,
+        ),
+        TranslatedBlock(
+          rect: const PixelRect(441, 421, 669, 515),
+          lineRects: const [PixelRect(441, 421, 669, 465)],
+          original: 'HELLO',
+          translation: '你好世界！',
+          vertical: false,
+          background: 0xFFFFFF,
+          foreground: 0x0A0A0A,
+          bubble: const PixelRect(410, 390, 700, 545),
+        ),
+      ];
+      final out = await renderTranslatedPage(
+        decoded.image,
+        blocks,
+        rgba: decoded.rgba,
+        mode: TranslationLetteringMode.erase,
+      );
+      expect(out, isNotEmpty);
+      final img = await decode(out);
+      expect([img.width, img.height], [800, 1100]);
+      img.dispose();
+    });
+
+    test('a single failing block falls back to cover without failing the page',
+        () async {
+      final decoded = await decodePage(page);
+      addTearDown(decoded.dispose);
+      final blocks = [
+        TranslatedBlock(
+          rect: const PixelRect(119, 130, 385, 212),
+          lineRects: const [PixelRect(119, 130, 385, 170)],
+          original: 'A',
+          translation: '第一块',
+          vertical: false,
+          background: 0xFFFFFF,
+          foreground: 0x0A0A0A,
+          bubble: const PixelRect(95, 105, 410, 240),
+        ),
+        TranslatedBlock(
+          rect: const PixelRect(441, 421, 669, 515),
+          lineRects: const [PixelRect(441, 421, 669, 465)],
+          original: 'B',
+          translation: '第二块',
+          vertical: false,
+          background: 0xFFFFFF,
+          foreground: 0x0A0A0A,
+          bubble: const PixelRect(410, 390, 700, 545),
+        ),
+      ];
+
+      final drawn = <int>[];
+      final withFailure = await renderTranslatedPage(
+        decoded.image,
+        blocks,
+        rgba: decoded.rgba,
+        mode: TranslationLetteringMode.erase,
+        beforeDrawBlock: (index, _) {
+          drawn.add(index);
+          if (index == 0) throw StateError('simulated block error');
+        },
+      );
+      expect(drawn, [0, 1]);
+      expect(withFailure, isNotEmpty);
+      final img = await decode(withFailure);
+      expect([img.width, img.height], [800, 1100]);
+      img.dispose();
     });
   });
 }

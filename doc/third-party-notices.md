@@ -18,3 +18,20 @@
 https://www.apache.org/licenses/LICENSE-2.0
 
 除适用法律要求或书面同意外，按 Apache-2.0 许可分发的软件和模型均按“现状”提供，不附带任何明示或暗示的担保或条件。
+
+## 改写自第三方项目的代码与设计参考
+
+### Panelglass
+
+- 来源仓库：https://github.com/smnexstudio/Panelglass
+- 版权声明：`Copyright 2026 smnexstudio`
+- 许可：Apache License, Version 2.0（https://www.apache.org/licenses/LICENSE-2.0）
+- 改写文件及说明：
+  - `lib/foundation/page_translation/bubble_shape.dart`：改写自 Panelglass 的 `BalloonFit.kt` 与 `Raster.kt`，移植为纯 Dart 实现，并将泛洪填充扩展到任意气泡底色（含黑底白字）、增加贴页边漏水判定、开运算去尾巴尖刺、共享气泡分区、超椭圆兜底及多行/多列带状区间查询。
+  - `lib/foundation/page_translation/text_eraser.dart`：改写自 Panelglass 的 `TextEraser.kt` 与 `Raster.kt`，移植为纯 Dart 实现，直接处理 RGBA 像素并在后台 isolate 返回修改过的最小像素块（patch），并在渐变与网点气泡内使用逐像素邻域补色。
+
+### Koharu
+
+- 来源仓库：https://github.com/koharu-rs/koharu
+- 许可：Apache License, Version 2.0 / MIT
+- 说明：`lib/foundation/page_translation/lettering.dart` 与 `lib/foundation/page_translation/bubble_shape.dart` 仅**参考规则**（未复制代码），参考了全页通用字号中位数、共享中轴与带状区间留白、放不下时的缩边与上下超出避让顺序、以及中日文竖排标点与纵中横排版约定。

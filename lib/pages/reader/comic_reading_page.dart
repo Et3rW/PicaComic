@@ -723,9 +723,11 @@ class ComicReadingPage extends StatelessWidget {
             child: Text("翻译任务".tl),
           ),
           SimpleDialogOption(
-            onPressed: () {
+            onPressed: () async {
               Navigator.of(context).pop();
-              App.globalTo(() => const TranslationSettingsPage());
+              await App.globalTo(() => const TranslationSettingsPage());
+              if (logic.translateAll) logic.restartTranslation();
+              logic.update();
             },
             child: Text("翻译设置".tl),
           ),

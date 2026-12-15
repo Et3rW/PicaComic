@@ -335,4 +335,27 @@ void main() {
     expect(TranslationBackup.read(dir, settings: here, store: store2), 0);
     expect(here.providers.single.key, 'secret-1');
   });
+
+  test('orientation and lettering mode persist, back up, and default when absent',
+      () {
+    settings
+      ..setOrientation(TranslationOrientation.horizontal)
+      ..setLetteringMode(TranslationLetteringMode.cover);
+
+    var dir = Directory('${root.path}/render_prefs');
+    TranslationBackup.write(dir, settings: settings, store: store);
+
+    var restored = otherSettings();
+    var store2 = TranslationStore('${root.path}/b.db');
+    addTearDown(store2.close);
+    TranslationBackup.read(dir, settings: restored, store: store2);
+    expect(restored.orientation, TranslationOrientation.horizontal);
+    expect(restored.letteringMode, TranslationLetteringMode.cover);
+
+    // Older backup without these fields keeps defaults.
+    var legacy = TranslationSettings(File('${root.path}/legacy/settings.json'));
+    legacy.importJson({'target': 'ja'});
+    expect(legacy.orientation, TranslationOrientation.followOriginal);
+    expect(legacy.letteringMode, TranslationLetteringMode.erase);
+  });
 }

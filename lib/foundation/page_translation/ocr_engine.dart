@@ -139,7 +139,7 @@ class OcrEngine {
 
   /// Confidence thresholds for the bubble-first pipeline.
   static const bubbleBlockMinConfidence = 0.5;
-  static const freeTextMinConfidence = 0.6;
+  static const freeTextMinConfidence = 0.7;
   static const extraBlockMinConfidence = 0.75;
   static const lineTextMinConfidence = 0.4;
 

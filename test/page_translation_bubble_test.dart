@@ -347,10 +347,10 @@ void main() {
         '220,20,380,50': ('Bad bubble', 0.45),
         // Class 2 inside bubble 3: treated as bubbleText (0.55 >= 0.5 -> kept).
         '420,20,580,50': ('Inside bubble', 0.55),
-        // Class 2 outside every bubble: 0.55 < 0.6 -> dropped.
-        '20,220,180,250': ('Low free', 0.55),
-        // Class 2 outside every bubble: 0.65 >= 0.6 -> kept.
-        '220,220,380,250': ('Good free', 0.65),
+        // Class 2 outside every bubble: 0.65 < 0.7 -> dropped.
+        '20,220,180,250': ('Low free', 0.65),
+        // Class 2 outside every bubble: 0.75 >= 0.7 -> kept.
+        '220,220,380,250': ('Good free', 0.75),
         // Extra line outside bubbles: 0.70 < 0.75 -> dropped.
         '20,420,180,450': ('Low extra', 0.70),
         // Extra line inside bubble 4: 0.80 >= 0.75 -> kept.

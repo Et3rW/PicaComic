@@ -126,6 +126,7 @@ class PageTranslationService extends ChangeNotifier {
 
   final _statuses = <String, PageTranslationStatus>{};
   final _running = <String, Future<Uint8List>>{};
+  final _translating = <String, Future<StoredPage>>{};
 
   static bool? _supported;
 
@@ -147,10 +148,31 @@ class PageTranslationService extends ChangeNotifier {
     return null;
   }
 
-  /// Key of a page's translation, in [store] and in the image cache. The
-  /// target language is part of it: another language is another translation.
+  /// Version of the rendered-image format. Bumping this invalidates cached
+  /// rendered PNGs so pages are redrawn with the new lettering without running
+  /// OCR or translation requests again.
+  static const renderVersion = 2;
+
+  /// Key of a page's saved translation in [store]. Never change: it indexes
+  /// persisted OCR and translation results per target language.
   String keyFor(String pageKey) =>
       'pageTranslation@1@${settings.target.code}@$pageKey';
+
+  /// Key of the rendered PNG in [CacheManager] and the reader's image cache.
+  /// Includes [renderVersion] and rendering settings so old or differently
+  /// configured renders are rebuilt from [store] without OCR or API calls.
+  String renderKeyFor(String pageKey) => _renderKey(
+        pageKey,
+        mode: settings.letteringMode,
+        orientation: settings.orientation,
+      );
+
+  String _renderKey(
+    String pageKey, {
+    required TranslationLetteringMode mode,
+    required TranslationOrientation orientation,
+  }) =>
+      'pageTranslationRender@$renderVersion@${mode.token}@${orientation.token}@${settings.target.code}@$pageKey';
 
   PageTranslationStatus? statusOf(String pageKey) => _statuses[keyFor(pageKey)];
 
@@ -220,8 +242,10 @@ class PageTranslationService extends ChangeNotifier {
   /// or has nothing to translate, otherwise why it failed.
   Future<String?> translateInBackground(
       Stream<DownloadProgress> source, String pageKey) async {
-    // Already drawn: nothing to load or pay for.
-    if (await CacheManager().findCache(keyFor(pageKey)) != null) return null;
+    // Already drawn for the current render settings: nothing to load or pay for.
+    if (await CacheManager().findCache(renderKeyFor(pageKey)) != null) {
+      return null;
+    }
     try {
       await for (var _ in wrap(source, pageKey)) {}
     } catch (e) {
@@ -239,36 +263,69 @@ class PageTranslationService extends ChangeNotifier {
   /// The translated version of the page image [original], or [original]
   /// itself when there is nothing to translate.
   Future<Uint8List> translate(Uint8List original, String pageKey) {
-    var key = keyFor(pageKey);
-    return _running[key] ??= _translate(original, key).whenComplete(() {
-      _running.remove(key);
+    var mode = settings.letteringMode;
+    var orientation = settings.orientation;
+    var targetCode = settings.target.code;
+    var storeKey = keyFor(pageKey);
+    var renderKey = _renderKey(pageKey, mode: mode, orientation: orientation);
+    return _running[renderKey] ??= _translate(
+      original,
+      storeKey,
+      renderKey,
+      mode: mode,
+      orientation: orientation,
+      targetCode: targetCode,
+    ).whenComplete(() {
+      _running.remove(renderKey);
     });
   }
 
-  Future<Uint8List> _translate(Uint8List original, String key) async {
-    var rendered = await CacheManager().findCache(key);
+  Future<Uint8List> _translate(
+    Uint8List original,
+    String storeKey,
+    String renderKey, {
+    required TranslationLetteringMode mode,
+    required TranslationOrientation orientation,
+    required String targetCode,
+  }) async {
+    var rendered = await CacheManager().findCache(renderKey);
     if (rendered != null) {
-      _setStatus(key, const PageTranslationStatus(PageTranslationState.done));
+      _setStatus(
+          storeKey, const PageTranslationStatus(PageTranslationState.done));
       return File(rendered).readAsBytes();
     }
-    _setStatus(key, const PageTranslationStatus(PageTranslationState.working));
+    _setStatus(
+        storeKey, const PageTranslationStatus(PageTranslationState.working));
 
     var page = await decodePage(original);
     try {
-      var stored = store.get(key);
-      if (stored == null) {
-        stored = await _recognizeAndTranslate(page);
-        store.put(key, stored);
-      }
+      var stored = store.get(storeKey);
+      // Shared by renders with different settings: one page is paid for once.
+      stored ??= await (_translating[storeKey] ??= () async {
+        try {
+          var result = await _recognizeAndTranslate(page);
+          store.put(storeKey, result);
+          return result;
+        } finally {
+          _translating.remove(storeKey);
+        }
+      }());
       if (stored.blocks.isEmpty) {
         _setStatus(
-            key, const PageTranslationStatus(PageTranslationState.noText));
+            storeKey, const PageTranslationStatus(PageTranslationState.noText));
         return original;
       }
       var bytes = await renderTranslatedPage(
-          page.image, _scaled(stored, page.image.width, page.image.height));
-      await CacheManager().writeCache(key, bytes, _renderedLifetime);
-      _setStatus(key, const PageTranslationStatus(PageTranslationState.done));
+        page.image,
+        _scaled(stored, page.image.width, page.image.height),
+        rgba: page.rgba,
+        mode: mode,
+        orientation: orientation,
+        targetLanguageCode: targetCode,
+      );
+      await CacheManager().writeCache(renderKey, bytes, _renderedLifetime);
+      _setStatus(
+          storeKey, const PageTranslationStatus(PageTranslationState.done));
       return bytes;
     } finally {
       page.dispose();
@@ -354,13 +411,19 @@ class PageTranslationService extends ChangeNotifier {
     }
   }
 
-  /// Drops a page's translation so that it is recognized and translated again
-  /// the next time it is shown.
+  /// Drops a page's translation and every cached render of it across render
+  /// settings so that it is recognized and translated again next time.
   Future<void> forget(String pageKey) async {
-    var key = keyFor(pageKey);
-    store.remove(key);
-    await CacheManager().delete(key);
-    _statuses.remove(key);
+    var storeKey = keyFor(pageKey);
+    store.remove(storeKey);
+    await CacheManager().delete(storeKey);
+    for (var mode in TranslationLetteringMode.values) {
+      for (var orientation in TranslationOrientation.values) {
+        await CacheManager().delete(
+            _renderKey(pageKey, mode: mode, orientation: orientation));
+      }
+    }
+    _statuses.remove(storeKey);
     notifyListeners();
   }
 

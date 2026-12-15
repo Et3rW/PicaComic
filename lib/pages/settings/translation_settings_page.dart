@@ -118,6 +118,44 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
               },
             ),
           ),
+          ListTile(
+            leading: const Icon(Icons.text_rotation_none),
+            title: Text('译文方向'.tl),
+            trailing: DropdownButton<TranslationOrientation>(
+              value: settings.orientation,
+              underline: const SizedBox(),
+              items: [
+                DropdownMenuItem(
+                    value: TranslationOrientation.followOriginal,
+                    child: Text('跟原文'.tl)),
+                DropdownMenuItem(
+                    value: TranslationOrientation.horizontal,
+                    child: Text('总是横排'.tl)),
+              ],
+              onChanged: (value) {
+                if (value != null) settings.setOrientation(value);
+              },
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.auto_fix_high),
+            title: Text('嵌字方式'.tl),
+            trailing: DropdownButton<TranslationLetteringMode>(
+              value: settings.letteringMode,
+              underline: const SizedBox(),
+              items: [
+                DropdownMenuItem(
+                    value: TranslationLetteringMode.erase,
+                    child: Text('擦掉原文再排'.tl)),
+                DropdownMenuItem(
+                    value: TranslationLetteringMode.cover,
+                    child: Text('用底色盖住'.tl)),
+              ],
+              onChanged: (value) {
+                if (value != null) settings.setLetteringMode(value);
+              },
+            ),
+          ),
           const Divider(),
           ListTile(title: Text('翻译服务'.tl)),
           for (var provider in settings.providers) _buildProvider(provider),
