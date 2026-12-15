@@ -172,7 +172,14 @@ class _TaskTile extends StatelessWidget {
             message: task.isActive ? '取消'.tl : '移除'.tl,
             child: IconButton(
               icon: Icon(task.isActive ? Icons.close : Icons.delete_outline),
-              onPressed: () => TranslationTasks.instance.cancel(task),
+              onPressed: () {
+                if (task.isActive) {
+                  // Pages not translated again yet keep what they have.
+                  PageTranslationService.instance
+                      .stopRedo('${task.comicKey}@${task.ep}@');
+                }
+                TranslationTasks.instance.cancel(task);
+              },
             ),
           ),
         ],

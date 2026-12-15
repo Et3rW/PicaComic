@@ -1,11 +1,12 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
 /// A small synchronous binding to the ONNX Runtime C API, enough to load a
-/// model and run it on one float tensor.
+/// model and run it on float32 and int64 tensors.
 ///
 /// Inference blocks the calling thread, so this is only used inside the OCR
 /// isolate. The library itself comes with the Android build (see
@@ -43,6 +44,7 @@ class OrtRuntime {
   static const _sessionGetOutputName = 37;
   static const _createTensorWithData = 49;
   static const _getTensorMutableData = 51;
+  static const _getTensorElementType = 60;
   static const _getDimensionsCount = 61;
   static const _getDimensions = 62;
   static const _getTensorShapeElementCount = 64;
@@ -56,6 +58,10 @@ class OrtRuntime {
   static const _releaseValue = 96;
   static const _releaseTensorTypeAndShapeInfo = 99;
   static const _releaseSessionOptions = 100;
+
+  // ONNXTensorElementDataType values.
+  static const _elemFloat = 1;
+  static const _elemInt64 = 7;
 
   /// Whether a runtime library can be loaded here.
   static bool get isAvailable {
@@ -159,12 +165,17 @@ class OrtRuntime {
                     Pointer<Void>, Pointer<Pointer<Void>>)>()(
             _env, model, bytes.length, options, out));
         var session = out.value;
-        return OrtSession._(
-          this,
-          session,
-          _names(session, _sessionGetInputCount, _sessionGetInputName),
-          _names(session, _sessionGetOutputCount, _sessionGetOutputName),
-        );
+        try {
+          return OrtSession._(
+            this,
+            session,
+            _names(session, _sessionGetInputCount, _sessionGetInputName),
+            _names(session, _sessionGetOutputCount, _sessionGetOutputName),
+          );
+        } catch (_) {
+          _release(_releaseSession, session);
+          rethrow;
+        }
       });
     } finally {
       _release(_releaseSessionOptions, options);
@@ -214,12 +225,26 @@ class OrtException implements Exception {
   String toString() => 'OrtException: $message';
 }
 
+/// A tensor passed to or returned from [OrtSession.runNamed]: either float32
+/// ([OrtTensor]) or int64 ([OrtInt64Tensor]).
+sealed class OrtValue {
+  OrtValue(this.shape);
+
+  final List<int> shape;
+}
+
 /// A float tensor: [data] in row-major order with dimensions [shape].
-class OrtTensor {
-  OrtTensor(this.data, this.shape);
+class OrtTensor extends OrtValue {
+  OrtTensor(this.data, super.shape);
 
   final Float32List data;
-  final List<int> shape;
+}
+
+/// A 64-bit integer tensor: [data] in row-major order with dimensions [shape].
+class OrtInt64Tensor extends OrtValue {
+  OrtInt64Tensor(this.data, super.shape);
+
+  final Int64List data;
 }
 
 /// A loaded model.
@@ -234,15 +259,32 @@ class OrtSession {
 
   /// Runs the model on one float input and returns its first output.
   OrtTensor run(Float32List input, List<int> shape) {
+    var name = outputNames.first;
+    var result = runNamed(
+      {inputNames.first: OrtTensor(input, shape)},
+      [name],
+    )[name];
+    if (result is! OrtTensor) {
+      throw OrtException(
+          'expected float32 output "$name", got ${result.runtimeType}');
+    }
+    return result;
+  }
+
+  /// Runs the model with named float32 or int64 [inputs] and returns the
+  /// requested [outputs] (all model outputs when omitted).
+  Map<String, OrtValue> runNamed(
+    Map<String, OrtValue> inputs, [
+    List<String>? outputs,
+  ]) {
     if (_session == nullptr) throw StateError('session is closed');
+    var requestedOutputs = outputs ?? outputNames;
     var rt = _runtime;
-    var data = malloc<Float>(input.length);
     var memoryInfo = nullptr.cast<Void>();
-    var inputValue = nullptr.cast<Void>();
-    var outputValue = nullptr.cast<Void>();
-    var info = nullptr.cast<Void>();
+    final nativeBuffers = <Pointer<Void>>[];
+    final inputValues = <Pointer<Void>>[];
+    final outputValues = <Pointer<Void>>[];
     try {
-      data.asTypedList(input.length).setAll(0, input);
       return using((arena) {
         var out = arena<Pointer<Void>>();
         // Arena allocator (1), default memory type (0).
@@ -254,16 +296,11 @@ class OrtSession {
                     int, int, Pointer<Pointer<Void>>)>()(1, 0, out));
         memoryInfo = out.value;
 
-        var dims = arena<Int64>(shape.length);
-        for (var i = 0; i < shape.length; i++) {
-          dims[i] = shape[i];
-        }
-        // Element type 1: float.
-        rt._check(rt
+        var createTensor = rt
             ._at<
                 Pointer<Void> Function(
                     Pointer<Void>,
-                    Pointer<Float>,
+                    Pointer<Void>,
                     Size,
                     Pointer<Int64>,
                     Size,
@@ -272,93 +309,202 @@ class OrtSession {
             .asFunction<
                 Pointer<Void> Function(
                     Pointer<Void>,
-                    Pointer<Float>,
+                    Pointer<Void>,
                     int,
                     Pointer<Int64>,
                     int,
                     int,
-                    Pointer<Pointer<Void>>)>()(
-            memoryInfo, data, input.length * 4, dims, shape.length, 1, out));
-        inputValue = out.value;
+                    Pointer<Pointer<Void>>)>();
 
-        var inputName = arena<Pointer<Utf8>>()
-          ..value = inputNames.first.toNativeUtf8(allocator: arena);
-        var outputName = arena<Pointer<Utf8>>()
-          ..value = outputNames.first.toNativeUtf8(allocator: arena);
-        var inputs = arena<Pointer<Void>>()..value = inputValue;
-        var outputs = arena<Pointer<Void>>()..value = nullptr;
-        rt._check(rt
-            ._at<
-                Pointer<Void> Function(
-                    Pointer<Void>,
-                    Pointer<Void>,
-                    Pointer<Pointer<Utf8>>,
-                    Pointer<Pointer<Void>>,
-                    Size,
-                    Pointer<Pointer<Utf8>>,
-                    Size,
-                    Pointer<Pointer<Void>>)>(OrtRuntime._run)
-            .asFunction<
-                Pointer<Void> Function(
-                    Pointer<Void>,
-                    Pointer<Void>,
-                    Pointer<Pointer<Utf8>>,
-                    Pointer<Pointer<Void>>,
-                    int,
-                    Pointer<Pointer<Utf8>>,
-                    int,
-                    Pointer<Pointer<Void>>)>()(
-            _session, nullptr, inputName, inputs, 1, outputName, 1, outputs));
-        outputValue = outputs.value;
+        var inEntries = inputs.entries.toList();
+        var inCount = inEntries.length;
+        var inNamesPtr = arena<Pointer<Utf8>>(math.max(1, inCount));
+        var inValuesPtr = arena<Pointer<Void>>(math.max(1, inCount));
 
-        rt._check(rt
+        for (var i = 0; i < inCount; i++) {
+          var entry = inEntries[i];
+          var tensor = entry.value;
+          var shape = tensor.shape;
+          var dims = arena<Int64>(math.max(1, shape.length));
+          for (var d = 0; d < shape.length; d++) {
+            dims[d] = shape[d];
+          }
+          Pointer<Void> buffer;
+          int byteLength;
+          int elemType;
+          switch (tensor) {
+            case OrtTensor(:var data):
+              var ptr = malloc<Float>(math.max(1, data.length));
+              nativeBuffers.add(ptr.cast());
+              if (data.isNotEmpty) {
+                ptr.asTypedList(data.length).setAll(0, data);
+              }
+              buffer = ptr.cast();
+              byteLength = data.length * 4;
+              elemType = OrtRuntime._elemFloat;
+            case OrtInt64Tensor(:var data):
+              var ptr = malloc<Int64>(math.max(1, data.length));
+              nativeBuffers.add(ptr.cast());
+              if (data.isNotEmpty) {
+                ptr.asTypedList(data.length).setAll(0, data);
+              }
+              buffer = ptr.cast();
+              byteLength = data.length * 8;
+              elemType = OrtRuntime._elemInt64;
+          }
+          rt._check(createTensor(
+              memoryInfo, buffer, byteLength, dims, shape.length, elemType, out));
+          inputValues.add(out.value);
+          inNamesPtr[i] = entry.key.toNativeUtf8(allocator: arena);
+          inValuesPtr[i] = out.value;
+        }
+
+        var outCount = requestedOutputs.length;
+        var outNamesPtr = arena<Pointer<Utf8>>(math.max(1, outCount));
+        var outValuesPtr = arena<Pointer<Void>>(math.max(1, outCount));
+        for (var i = 0; i < outCount; i++) {
+          outNamesPtr[i] = requestedOutputs[i].toNativeUtf8(allocator: arena);
+          outValuesPtr[i] = nullptr;
+        }
+
+        try {
+          rt._check(rt
+              ._at<
+                  Pointer<Void> Function(
+                      Pointer<Void>,
+                      Pointer<Void>,
+                      Pointer<Pointer<Utf8>>,
+                      Pointer<Pointer<Void>>,
+                      Size,
+                      Pointer<Pointer<Utf8>>,
+                      Size,
+                      Pointer<Pointer<Void>>)>(OrtRuntime._run)
+              .asFunction<
+                  Pointer<Void> Function(
+                      Pointer<Void>,
+                      Pointer<Void>,
+                      Pointer<Pointer<Utf8>>,
+                      Pointer<Pointer<Void>>,
+                      int,
+                      Pointer<Pointer<Utf8>>,
+                      int,
+                      Pointer<Pointer<Void>>)>()(
+            _session,
+            nullptr,
+            inNamesPtr,
+            inValuesPtr,
+            inCount,
+            outNamesPtr,
+            outCount,
+            outValuesPtr,
+          ));
+        } finally {
+          // Record any output OrtValue populated before a failure so it is
+          // still released below.
+          for (var i = 0; i < outCount; i++) {
+            if (outValuesPtr[i] != nullptr) {
+              outputValues.add(outValuesPtr[i]);
+            }
+          }
+        }
+
+        var getTypeAndShape = rt
             ._at<Pointer<Void> Function(Pointer<Void>, Pointer<Pointer<Void>>)>(
                 OrtRuntime._getTensorTypeAndShape)
             .asFunction<
                 Pointer<Void> Function(
-                    Pointer<Void>, Pointer<Pointer<Void>>)>()(outputValue, out));
-        info = out.value;
-        var size = arena<Size>();
-        rt._check(rt
+                    Pointer<Void>, Pointer<Pointer<Void>>)>();
+        var getElemType = rt
+            ._at<Pointer<Void> Function(Pointer<Void>, Pointer<Int32>)>(
+                OrtRuntime._getTensorElementType)
+            .asFunction<
+                Pointer<Void> Function(Pointer<Void>, Pointer<Int32>)>();
+        var getDimsCount = rt
             ._at<Pointer<Void> Function(Pointer<Void>, Pointer<Size>)>(
                 OrtRuntime._getDimensionsCount)
             .asFunction<
-                Pointer<Void> Function(
-                    Pointer<Void>, Pointer<Size>)>()(info, size));
-        var rank = size.value;
-        var outDims = arena<Int64>(rank);
-        rt._check(rt
+                Pointer<Void> Function(Pointer<Void>, Pointer<Size>)>();
+        var getDims = rt
             ._at<Pointer<Void> Function(Pointer<Void>, Pointer<Int64>, Size)>(
                 OrtRuntime._getDimensions)
             .asFunction<
-                Pointer<Void> Function(
-                    Pointer<Void>, Pointer<Int64>, int)>()(info, outDims, rank));
-        rt._check(rt
+                Pointer<Void> Function(Pointer<Void>, Pointer<Int64>, int)>();
+        var getElementCount = rt
             ._at<Pointer<Void> Function(Pointer<Void>, Pointer<Size>)>(
                 OrtRuntime._getTensorShapeElementCount)
             .asFunction<
-                Pointer<Void> Function(
-                    Pointer<Void>, Pointer<Size>)>()(info, size));
-        var count = size.value;
-
-        var dataOut = arena<Pointer<Float>>();
-        rt._check(rt
-            ._at<
-                Pointer<Void> Function(Pointer<Void>,
-                    Pointer<Pointer<Float>>)>(OrtRuntime._getTensorMutableData)
+                Pointer<Void> Function(Pointer<Void>, Pointer<Size>)>();
+        var getMutableData = rt
+            ._at<Pointer<Void> Function(Pointer<Void>, Pointer<Pointer<Void>>)>(
+                OrtRuntime._getTensorMutableData)
             .asFunction<
-                Pointer<Void> Function(Pointer<Void>,
-                    Pointer<Pointer<Float>>)>()(outputValue, dataOut));
-        // Copy: the buffer belongs to the output value released below.
-        var result = Float32List.fromList(dataOut.value.asTypedList(count));
-        return OrtTensor(result, [for (var i = 0; i < rank; i++) outDims[i]]);
+                Pointer<Void> Function(
+                    Pointer<Void>, Pointer<Pointer<Void>>)>();
+
+        var size = arena<Size>();
+        var elemTypePtr = arena<Int32>();
+        var dataOut = arena<Pointer<Void>>();
+        var results = <String, OrtValue>{};
+
+        for (var i = 0; i < outCount; i++) {
+          var name = requestedOutputs[i];
+          var outputValue = outValuesPtr[i];
+          var info = nullptr.cast<Void>();
+          try {
+            rt._check(getTypeAndShape(outputValue, out));
+            info = out.value;
+            rt._check(getElemType(info, elemTypePtr));
+            var elemType = elemTypePtr.value;
+            if (elemType != OrtRuntime._elemFloat &&
+                elemType != OrtRuntime._elemInt64) {
+              throw OrtException(
+                  'unsupported output tensor element type $elemType for "$name"');
+            }
+            rt._check(getDimsCount(info, size));
+            var rank = size.value;
+            var outDims = arena<Int64>(math.max(1, rank));
+            if (rank > 0) {
+              rt._check(getDims(info, outDims, rank));
+            }
+            var shape = [for (var d = 0; d < rank; d++) outDims[d]];
+            rt._check(getElementCount(info, size));
+            var count = size.value;
+
+            if (count == 0) {
+              results[name] = elemType == OrtRuntime._elemFloat
+                  ? OrtTensor(Float32List(0), shape)
+                  : OrtInt64Tensor(Int64List(0), shape);
+              continue;
+            }
+
+            rt._check(getMutableData(outputValue, dataOut));
+            // Copy: the buffer belongs to the output value released below.
+            if (elemType == OrtRuntime._elemFloat) {
+              var result = Float32List.fromList(
+                  dataOut.value.cast<Float>().asTypedList(count));
+              results[name] = OrtTensor(result, shape);
+            } else {
+              var result = Int64List.fromList(
+                  dataOut.value.cast<Int64>().asTypedList(count));
+              results[name] = OrtInt64Tensor(result, shape);
+            }
+          } finally {
+            rt._release(OrtRuntime._releaseTensorTypeAndShapeInfo, info);
+          }
+        }
+        return results;
       });
     } finally {
-      rt._release(OrtRuntime._releaseTensorTypeAndShapeInfo, info);
-      rt._release(OrtRuntime._releaseValue, outputValue);
-      rt._release(OrtRuntime._releaseValue, inputValue);
+      for (var value in outputValues) {
+        rt._release(OrtRuntime._releaseValue, value);
+      }
+      for (var value in inputValues) {
+        rt._release(OrtRuntime._releaseValue, value);
+      }
       rt._release(OrtRuntime._releaseMemoryInfo, memoryInfo);
-      malloc.free(data);
+      for (var buffer in nativeBuffers) {
+        malloc.free(buffer);
+      }
     }
   }
 

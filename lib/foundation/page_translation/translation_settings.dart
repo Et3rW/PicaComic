@@ -6,6 +6,40 @@ import 'package:pica_comic/foundation/app.dart';
 
 import 'translator.dart';
 
+/// Direction of typeset translations on the page.
+enum TranslationOrientation {
+  /// Follow the original text's direction (vertical CJK stays vertical).
+  followOriginal('auto'),
+
+  /// Always lay out horizontally.
+  horizontal('horizontal');
+
+  const TranslationOrientation(this.token);
+
+  /// Stored in settings and render cache keys; never rename.
+  final String token;
+
+  static TranslationOrientation fromToken(Object? token) =>
+      values.firstWhere((v) => v.token == token, orElse: () => followOriginal);
+}
+
+/// How original lettering is removed and translations are placed on the page.
+enum TranslationLetteringMode {
+  /// Erase original strokes, fit to bubble shape, and typeset cleanly.
+  erase('erase'),
+
+  /// Legacy mode: cover each block with a solid background plate.
+  cover('cover');
+
+  const TranslationLetteringMode(this.token);
+
+  /// Stored in settings and render cache keys; never rename.
+  final String token;
+
+  static TranslationLetteringMode fromToken(Object? token) =>
+      values.firstWhere((v) => v.token == token, orElse: () => erase);
+}
+
 /// Page translation settings, kept in their own file
 /// (`page_translation.json` in the app's data directory).
 ///
@@ -30,11 +64,17 @@ class TranslationSettings extends ChangeNotifier {
   static set instance(TranslationSettings value) => _instance = value;
 
   var _targetCode = 'zh';
+  var _orientation = TranslationOrientation.followOriginal;
+  var _letteringMode = TranslationLetteringMode.erase;
   var _providers = <TranslatorProvider>[];
   String? _activeId;
   var _prompt = '';
 
   TargetLanguage get target => TargetLanguage.of(_targetCode);
+
+  TranslationOrientation get orientation => _orientation;
+
+  TranslationLetteringMode get letteringMode => _letteringMode;
 
   List<TranslatorProvider> get providers => List.unmodifiable(_providers);
 
@@ -55,6 +95,8 @@ class TranslationSettings extends ChangeNotifier {
       var json = jsonDecode(_file.readAsStringSync());
       if (json is! Map) return;
       _targetCode = TargetLanguage.of(json['target'] as String?).code;
+      _orientation = TranslationOrientation.fromToken(json['orientation']);
+      _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
       _providers = [
         if (json['providers'] is List)
           for (var item in json['providers'] as List)
@@ -72,6 +114,8 @@ class TranslationSettings extends ChangeNotifier {
   /// out, for copies kept on a server.
   Map<String, dynamic> toJson({bool keys = true}) => {
         'target': _targetCode,
+        'orientation': _orientation.token,
+        'lettering': _letteringMode.token,
         'providers': [
           for (var provider in _providers)
             (keys ? provider : provider.copyWith(key: '')).toJson(),
@@ -172,6 +216,12 @@ class TranslationSettings extends ChangeNotifier {
       if (json['target'] is String) {
         _targetCode = TargetLanguage.of(json['target'] as String).code;
       }
+      if (json['orientation'] is String) {
+        _orientation = TranslationOrientation.fromToken(json['orientation']);
+      }
+      if (json['lettering'] is String) {
+        _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
+      }
       if (json['prompt'] is String) _prompt = json['prompt'] as String;
       // The service in use here before this import: with none, the backup's
       // own choice stands, whatever order its services come in.
@@ -245,6 +295,18 @@ class TranslationSettings extends ChangeNotifier {
 
   void setTarget(String code) {
     _targetCode = TargetLanguage.of(code).code;
+    _save();
+  }
+
+  void setOrientation(TranslationOrientation value) {
+    if (_orientation == value) return;
+    _orientation = value;
+    _save();
+  }
+
+  void setLetteringMode(TranslationLetteringMode value) {
+    if (_letteringMode == value) return;
+    _letteringMode = value;
     _save();
   }
 

@@ -83,6 +83,7 @@ class TextBlock {
     required this.vertical,
     required this.background,
     required this.foreground,
+    this.bubble,
   });
 
   /// Bounds of all [lines].
@@ -98,4 +99,7 @@ class TextBlock {
   /// Colour around the lettering and of the lettering itself, as 0xRRGGBB.
   final int background;
   final int foreground;
+
+  /// Enclosing speech bubble box when detected by the bubble model.
+  final PixelRect? bubble;
 }
