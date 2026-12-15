@@ -600,19 +600,14 @@ class ComicReadingPage extends StatelessWidget {
     if (logic.translateAll) {
       logic.translateAll = false;
       TranslationTasks.instance.cancelComic(readingData.translationComicKey);
+      PageTranslationService.instance
+          .stopRedo("${readingData.translationComicKey}@");
       logic.translationTask = null;
       logic.update();
       showToast(message: "已关闭翻译".tl);
       return;
     }
-    var problem = PageTranslationService.instance.problem;
-    if (problem != null) {
-      showToast(message: translationProblemMessage(problem));
-      if (problem != TranslationProblem.unsupported) {
-        App.globalTo(() => const TranslationSettingsPage());
-      }
-      return;
-    }
+    if (!_checkTranslationReady()) return;
     logic.translateAll = true;
     translateChapter(logic);
     logic.update();
@@ -620,6 +615,49 @@ class ComicReadingPage extends StatelessWidget {
       showToast(
           message: "${"正在翻译本章".tl}: ${logic.urls.length} ${"页".tl}");
     }
+  }
+
+  /// Whether pages can be translated. Says what is missing when they cannot.
+  bool _checkTranslationReady() {
+    var problem = PageTranslationService.instance.problem;
+    if (problem == null) return true;
+    showToast(message: translationProblemMessage(problem));
+    if (problem != TranslationProblem.unsupported) {
+      App.globalTo(() => const TranslationSettingsPage());
+    }
+    return false;
+  }
+
+  /// Drops the pages held in memory so that they load again.
+  void _reloadPages(ComicReadingPageLogic logic) {
+    BaseImageProvider.clearCache();
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    logic.update();
+  }
+
+  /// Asks, then translates every page of the current chapter again.
+  void _retranslateChapter(ComicReadingPageLogic logic) {
+    if (!_checkTranslationReady()) return;
+    var service = PageTranslationService.instance;
+    var ep = logic.order;
+    var count = logic.urls.length;
+    var content = "会重新识别并翻译本章的 @n 页, 再次请求翻译服务, 可能产生费用。翻译成功的页才会替换旧译文。"
+        .tlParams({"n": "$count"});
+    if (service.models.canUpgrade) {
+      content += "\n\n${"还没有更新气泡检测模型, 建议先到翻译设置里更新, 找字会更准。".tl}";
+    }
+    showConfirmDialog(App.globalContext!, "重新翻译整章".tl, content, () async {
+      await service.redo([
+        for (var i = 0; i < count; i++) readingData.translationKey(ep, i),
+      ]);
+      // The reader was closed or moved on: pages are done when shown next.
+      if (logic.closed || logic.order != ep) return;
+      logic.translateAll = true;
+      translateChapter(logic, restart: true);
+      _reloadPages(logic);
+      showToast(message: "${"正在翻译本章".tl}: $count ${"页".tl}");
+    });
   }
 
   /// Starts translating every page of the current chapter in the background,
@@ -666,7 +704,8 @@ class ComicReadingPage extends StatelessWidget {
     }
   }
 
-  /// Long press on the translate button: act on the current page.
+  /// Long press on the translate button: translate the page or the chapter
+  /// again, or see how it went.
   void showTranslationMenu(ComicReadingPageLogic logic) {
     var service = PageTranslationService.instance;
     var index = logic.index - 1;
@@ -706,14 +745,18 @@ class ComicReadingPage extends StatelessWidget {
             SimpleDialogOption(
               onPressed: () async {
                 Navigator.of(context).pop();
-                await service.forget(pageKey);
-                // Drop the copies held in memory so the page loads again.
-                BaseImageProvider.clearCache();
-                PaintingBinding.instance.imageCache.clear();
-                PaintingBinding.instance.imageCache.clearLiveImages();
-                logic.update();
+                await service.redo([pageKey]);
+                _reloadPages(logic);
               },
               child: Text("重新翻译这一页".tl),
+            ),
+          if (logic.urls.isNotEmpty)
+            SimpleDialogOption(
+              onPressed: () {
+                Navigator.of(context).pop();
+                _retranslateChapter(logic);
+              },
+              child: Text("重新翻译整章".tl),
             ),
           SimpleDialogOption(
             onPressed: () {

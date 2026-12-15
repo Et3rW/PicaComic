@@ -248,10 +248,10 @@ void main() {
           contains('connection reset'));
     });
 
-    test('forgetting a page translates it again', () async {
+    test('redoing a page translates it again', () async {
       answerWith(['甲', '乙']);
       await service.translate(page, 'comic/2/3');
-      await service.forget('comic/2/3');
+      await service.redo(['comic/2/3']);
       expect(service.statusOf('comic/2/3'), isNull);
       answerWith(['丙', '丁']);
       await service.translate(page, 'comic/2/3');
@@ -262,6 +262,73 @@ void main() {
               .blocks
               .map((b) => b.translation),
           ['丙', '丁']);
+      // Done: it is not translated once more.
+      await service.translate(page, 'comic/2/3');
+      expect(ocrRuns, 2);
+    });
+
+    Iterable<String> kept(String pageKey) => service.store
+        .get(service.keyFor(pageKey))!
+        .blocks
+        .map((b) => b.translation);
+
+    test('a page that fails to be redone keeps its translation', () async {
+      const key = 'comic@1@0';
+      answerWith(['甲', '乙']);
+      final old = await service.translate(page, key);
+      await service.redo([key]);
+      http.on('llm.example/v1/chat/completions',
+          (_) => FakeResponse('no quota', status: 429));
+      expect(await service.translateInBackground(source(), key), isNotNull);
+      expect(service.statusOf(key)!.state, PageTranslationState.failed);
+      expect(kept(key), ['甲', '乙']);
+      // Shown with the translation it has, not as the original.
+      final shown = await service.translate(page, key);
+      expect(shown, old);
+
+      // Trying again still asks the service.
+      answerWith(['丙', '丁']);
+      expect(await service.translateInBackground(source(), key), isNull);
+      expect(kept(key), ['丙', '丁']);
+    });
+
+    test('redoing a chapter covers all its pages, and can be given up',
+        () async {
+      const keys = ['comic@3@0', 'comic@3@1', 'comic@3@2'];
+      answerWith(['甲', '乙']);
+      for (final key in keys) {
+        await service.translate(page, key);
+      }
+      expect(ocrRuns, 3);
+      await service.redo(keys);
+      answerWith(['丙', '丁']);
+      expect(await service.translateInBackground(source(), keys[0]), isNull);
+      expect(ocrRuns, 4);
+      // Cancelled after the first page: the others are only drawn again.
+      service.stopRedo('comic@3@');
+      for (final key in keys.skip(1)) {
+        expect(await service.translateInBackground(source(), key), isNull);
+      }
+      expect(ocrRuns, 4);
+      expect(kept(keys[0]), ['丙', '丁']);
+      expect(kept(keys[1]), ['甲', '乙']);
+    });
+
+    test('a drawing of the old translation still going on is not kept',
+        () async {
+      const key = 'comic@2@0';
+      answerWith(['甲', '乙']);
+      await service.translate(page, key);
+      await CacheManager().delete(service.renderKeyFor(key));
+      final drawing = service.translate(page, key);
+      await service.redo([key]);
+      // Other lengths: the test font draws every character as the same box.
+      answerWith(['丙丙丙', '丁丁丁丁']);
+      await Future.wait([drawing, service.translate(page, key)]);
+      expect(ocrRuns, 2);
+      expect(kept(key), ['丙丙丙', '丁丁丁丁']);
+      final shown = await service.translate(page, key);
+      expect(shown, isNot(await drawing));
     });
   });
 
@@ -455,7 +522,7 @@ void main() {
       decoded.dispose();
     });
 
-    test('changing orientation or lettering mode redraws without OCR or API calls and forget clears all variants',
+    test('changing orientation or lettering mode redraws without OCR or API calls and redo clears all variants',
         () async {
       const pageKey = 'comic/settings/0';
       recognized = [
@@ -491,7 +558,7 @@ void main() {
       expect(requests() - before, 1);
       expect(eraseHoriz, isNot(coverAuto));
 
-      // `forget` invalidates every render variant in CacheManager.
+      // `redo` invalidates every render variant in CacheManager.
       final keyEraseHoriz = service.renderKeyFor(pageKey);
       settings.setLetteringMode(TranslationLetteringMode.cover);
       final keyCoverHoriz = service.renderKeyFor(pageKey);
@@ -499,7 +566,7 @@ void main() {
       settings.setOrientation(TranslationOrientation.followOriginal);
       final keyEraseAuto = service.renderKeyFor(pageKey);
 
-      await service.forget(pageKey);
+      await service.redo([pageKey]);
       expect(await CacheManager().findCache(keyEraseAuto), isNull);
       expect(await CacheManager().findCache(keyEraseHoriz), isNull);
       expect(await CacheManager().findCache(keyCoverHoriz), isNull);
