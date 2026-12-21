@@ -390,6 +390,7 @@ class _ProviderEditPage extends StatefulWidget {
 
 class _ProviderEditPageState extends State<_ProviderEditPage> {
   late var kind = widget.provider.kind;
+  late var thinking = widget.provider.thinking;
   late final name = TextEditingController(text: widget.provider.name);
   late final url = TextEditingController(text: widget.provider.url);
   late final key = TextEditingController(text: widget.provider.key);
@@ -412,6 +413,7 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
         url: url.text.trim(),
         key: key.text.trim(),
         model: model.text.trim(),
+        thinking: thinking,
       );
 
   String get urlHint => switch (kind) {
@@ -436,11 +438,15 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
   }
 
   Future<void> _test() => _run(() async {
+        TokenUsage? usage;
         var result = await Translator(current,
-                systemPrompt: TranslationSettings.instance.prompt)
+                systemPrompt: TranslationSettings.instance.prompt,
+                onUsage: (value) => usage = value)
             .translate(const ['Hello, how are you?'],
                 TranslationSettings.instance.target);
-        showToast(message: '${'测试成功'.tl}: ${result.first}');
+        showToast(
+            message: '${'测试成功'.tl}: ${result.first}'
+                '${usage == null ? '' : '\n${tokenUsageText(usage!)}'}');
       });
 
   Future<void> _pickModel() => _run(() async {
@@ -521,6 +527,8 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
             const SizedBox(height: 12),
             TextField(
               controller: url,
+              // Whether reasoning can be set depends on the address.
+              onChanged: (_) => setState(() {}),
               keyboardType: TextInputType.url,
               autocorrect: false,
               decoration: InputDecoration(
@@ -560,6 +568,34 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
                 ),
               ),
             ),
+            if (current.canSetThinking) ...[
+              const SizedBox(height: 12),
+              InputDecorator(
+                decoration: InputDecoration(
+                  labelText: '思考'.tl,
+                  helperText: '思考按输出计费, 往往比译文长几倍。译文不理想时可以试试"低"。'.tl,
+                  helperMaxLines: 3,
+                  border: const OutlineInputBorder(),
+                ),
+                child: DropdownButton<ThinkingMode>(
+                  value: thinking,
+                  isDense: true,
+                  isExpanded: true,
+                  underline: const SizedBox(),
+                  items: [
+                    for (var (mode, label) in [
+                      (ThinkingMode.off, '关（省钱、快）'),
+                      (ThinkingMode.low, '低'),
+                      (ThinkingMode.standard, '跟服务商默认'),
+                    ])
+                      DropdownMenuItem(value: mode, child: Text(label.tl)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => thinking = value);
+                  },
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 8),
           Text(

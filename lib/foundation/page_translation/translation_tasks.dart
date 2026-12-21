@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'batch_translation.dart';
 import 'page_translation_service.dart';
+import 'translator.dart';
 
 /// A chapter being translated in the background. It belongs to the app, not
 /// to the reader, so it goes on after the reader is closed.
@@ -37,6 +38,10 @@ class TranslationTask {
   /// Whether a reader is showing this chapter. Its result is told differently
   /// when nobody is looking at it.
   bool inReader = false;
+
+  /// Tokens billed for this chapter since the task began.
+  TokenUsage get usage => _usage;
+  var _usage = const TokenUsage();
 
   bool _waiting = false;
 
@@ -163,6 +168,17 @@ class TranslationTasks extends ChangeNotifier {
     }
     _runNextQueued();
     notifyListeners();
+  }
+
+  /// Counts [usage] towards the chapter page [pageKey] belongs to.
+  void addUsage(String pageKey, TokenUsage usage) {
+    for (var task in _tasks.reversed) {
+      if (pageKey.startsWith('${task.comicKey}@${task.ep}@')) {
+        task._usage += usage;
+        notifyListeners();
+        return;
+      }
+    }
   }
 
   /// Stops [task]; pages being translated still finish and are kept. It is

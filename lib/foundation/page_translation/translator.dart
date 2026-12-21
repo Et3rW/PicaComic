@@ -32,6 +32,44 @@ enum TranslatorKind {
   bool get usesModel => this != google;
 }
 
+/// How much a model reasons before it answers. Reasoning is billed as output
+/// and is often several times longer than the translation itself.
+enum ThinkingMode {
+  off('off'),
+  low('low'),
+
+  /// Nothing is asked for: whatever the service does by itself.
+  standard('default');
+
+  const ThinkingMode(this.token);
+
+  /// Stored in settings; never rename.
+  final String token;
+
+  static ThinkingMode fromToken(Object? token) =>
+      values.firstWhere((mode) => mode.token == token, orElse: () => off);
+}
+
+/// Tokens billed for one or more requests, as counted by the service.
+class TokenUsage {
+  const TokenUsage({this.input = 0, this.output = 0, this.thinking = 0});
+
+  final int input;
+
+  /// Includes [thinking].
+  final int output;
+
+  final int thinking;
+
+  bool get isEmpty => input == 0 && output == 0;
+
+  TokenUsage operator +(TokenUsage other) => TokenUsage(
+        input: input + other.input,
+        output: output + other.output,
+        thinking: thinking + other.thinking,
+      );
+}
+
 /// One configured translation service.
 class TranslatorProvider {
   const TranslatorProvider({
@@ -41,6 +79,7 @@ class TranslatorProvider {
     this.url = '',
     this.key = '',
     this.model = '',
+    this.thinking = ThinkingMode.off,
   });
 
   /// Stable identity, so renaming an entry does not lose which one is active.
@@ -57,6 +96,19 @@ class TranslatorProvider {
 
   final String model;
 
+  /// Used only where [canSetThinking].
+  final ThinkingMode thinking;
+
+  /// Whether the service is known to take a reasoning setting. Others may
+  /// turn down a request with a field they do not know.
+  bool get canSetThinking {
+    if (kind != TranslatorKind.openai && kind != TranslatorKind.anthropic) {
+      return false;
+    }
+    var host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+    return host == 'deepseek.com' || host.endsWith('.deepseek.com');
+  }
+
   /// Whether enough is filled in to send a request.
   bool get isUsable => switch (kind) {
         TranslatorKind.google => true,
@@ -70,6 +122,7 @@ class TranslatorProvider {
     String? url,
     String? key,
     String? model,
+    ThinkingMode? thinking,
   }) =>
       TranslatorProvider(
         id: id,
@@ -78,11 +131,18 @@ class TranslatorProvider {
         url: url ?? this.url,
         key: key ?? this.key,
         model: model ?? this.model,
+        thinking: thinking ?? this.thinking,
       );
 
   /// This entry under another [id].
   TranslatorProvider withId(String id) => TranslatorProvider(
-      id: id, name: name, kind: kind, url: url, key: key, model: model);
+      id: id,
+      name: name,
+      kind: kind,
+      url: url,
+      key: key,
+      model: model,
+      thinking: thinking);
 
   /// Whether [other] is the same service, as when it was added separately on
   /// another device: same kind, address and model; names and keys may differ.
@@ -114,6 +174,7 @@ class TranslatorProvider {
         'url': url,
         'key': key,
         'model': model,
+        'thinking': thinking.token,
       };
 
   static TranslatorProvider? fromJson(Object? json) {
@@ -125,6 +186,7 @@ class TranslatorProvider {
       url: '${json['url'] ?? ''}'.trim(),
       key: '${json['key'] ?? ''}'.trim(),
       model: '${json['model'] ?? ''}'.trim(),
+      thinking: ThinkingMode.fromToken(json['thinking']),
     );
   }
 }
@@ -150,7 +212,7 @@ const translatorPresets = [
       'Claude', TranslatorKind.anthropic, '', 'claude-opus-5-5'),
   TranslatorPreset('Gemini', TranslatorKind.gemini, '', 'gemini-2.5-flash'),
   TranslatorPreset('DeepSeek', TranslatorKind.openai,
-      'https://api.deepseek.com/v1', 'deepseek-chat'),
+      'https://api.deepseek.com/v1', 'deepseek-flash'),
   TranslatorPreset('通义千问', TranslatorKind.openai,
       'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'),
   TranslatorPreset('智谱 GLM', TranslatorKind.openai,
@@ -245,12 +307,17 @@ const builtInTranslationPrompt = '''
 
 /// Sends lines of dialogue to a translation service.
 class Translator {
-  Translator(this.provider, {this.systemPrompt = builtInTranslationPrompt});
+  Translator(this.provider,
+      {this.systemPrompt = builtInTranslationPrompt, this.onUsage});
 
   final TranslatorProvider provider;
 
   /// With `$target` still in it.
   final String systemPrompt;
+
+  /// Told what each request cost, when the service says so. A refused or
+  /// unreadable answer is billed too.
+  final void Function(TokenUsage usage)? onUsage;
 
   static const _anthropicVersion = '2023-06-01';
 
@@ -360,6 +427,14 @@ class Translator {
         'anthropic-version': _anthropicVersion,
       };
 
+  void _report(Object? usage, TokenUsage Function(Map<dynamic, dynamic>) read) {
+    if (usage is! Map) return;
+    var result = read(usage);
+    if (!result.isEmpty) onUsage?.call(result);
+  }
+
+  static int _count(Object? value) => value is num ? value.toInt() : 0;
+
   Future<String> _openai(String system, String user) async {
     var res = await _dio().post<dynamic>(
       '${openAiBase(provider.url)}/chat/completions',
@@ -370,9 +445,26 @@ class Translator {
           {'role': 'system', 'content': system},
           {'role': 'user', 'content': user},
         ],
+        if (provider.canSetThinking)
+          ...switch (provider.thinking) {
+            ThinkingMode.off => {
+                'thinking': {'type': 'disabled'},
+              },
+            ThinkingMode.low => {'reasoning_effort': 'low'},
+            ThinkingMode.standard => const {},
+          },
       },
     );
-    var choice = _first(_json(res.data)['choices']);
+    var body = _json(res.data);
+    _report(body['usage'], (usage) {
+      var details = usage['completion_tokens_details'];
+      return TokenUsage(
+        input: _count(usage['prompt_tokens']),
+        output: _count(usage['completion_tokens']),
+        thinking: details is Map ? _count(details['reasoning_tokens']) : 0,
+      );
+    });
+    var choice = _first(body['choices']);
     if (choice == null) {
       throw TranslationException(
           TranslationFailure.badAnswer, 'no choices in the answer');
@@ -408,9 +500,27 @@ class Translator {
         'messages': [
           {'role': 'user', 'content': user},
         ],
+        if (provider.canSetThinking)
+          ...switch (provider.thinking) {
+            ThinkingMode.off => {
+                'thinking': {'type': 'disabled'},
+              },
+            ThinkingMode.low => {
+                'output_config': {'effort': 'low'},
+              },
+            ThinkingMode.standard => const {},
+          },
       },
     );
     var body = _json(res.data);
+    _report(
+        body['usage'],
+        (usage) => TokenUsage(
+              input: _count(usage['input_tokens']) +
+                  _count(usage['cache_read_input_tokens']) +
+                  _count(usage['cache_creation_input_tokens']),
+              output: _count(usage['output_tokens']),
+            ));
     // A declined request is a normal 200 answer; its content is not a
     // translation.
     if (body['stop_reason'] == 'refusal') {
@@ -454,6 +564,15 @@ class Translator {
       },
     );
     var body = _json(res.data);
+    _report(body['usageMetadata'], (usage) {
+      // Thoughts are counted apart from the answer here.
+      var thinking = _count(usage['thoughtsTokenCount']);
+      return TokenUsage(
+        input: _count(usage['promptTokenCount']),
+        output: _count(usage['candidatesTokenCount']) + thinking,
+        thinking: thinking,
+      );
+    });
     var feedback = body['promptFeedback'];
     if (feedback is Map && feedback['blockReason'] != null) {
       throw TranslationException(

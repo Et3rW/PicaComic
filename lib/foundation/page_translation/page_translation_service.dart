@@ -14,6 +14,7 @@ import 'ort.dart';
 import 'page_renderer.dart';
 import 'translation_settings.dart';
 import 'translation_store.dart';
+import 'translation_tasks.dart';
 import 'translator.dart';
 
 /// What happened to a page that was asked to be translated.
@@ -116,6 +117,10 @@ class PageTranslationService extends ChangeNotifier {
   /// model runtime is available.
   final Future<List<OcrBlock>> Function(DecodedPage page, OcrModelPaths paths)
       readText;
+
+  /// Told what translating a page cost, by page key.
+  void Function(String pageKey, TokenUsage usage)? onUsage =
+      (pageKey, usage) => TranslationTasks.instance.addUsage(pageKey, usage);
 
   static Future<List<OcrBlock>> _readWithWorker(
           DecodedPage page, OcrModelPaths paths) =>
@@ -275,6 +280,7 @@ class PageTranslationService extends ChangeNotifier {
     late final Future<Uint8List> started;
     started = _translate(
       original,
+      pageKey,
       storeKey,
       renderKey,
       mode: mode,
@@ -289,6 +295,7 @@ class PageTranslationService extends ChangeNotifier {
 
   Future<Uint8List> _translate(
     Uint8List original,
+    String pageKey,
     String storeKey,
     String renderKey, {
     required TranslationLetteringMode mode,
@@ -316,7 +323,7 @@ class PageTranslationService extends ChangeNotifier {
           // once.
           stored = await (_translating[storeKey] ??= () async {
             try {
-              var result = await _recognizeAndTranslate(page);
+              var result = await _recognizeAndTranslate(page, pageKey);
               store.put(storeKey, result);
               _redo.remove(storeKey);
               return result;
@@ -364,7 +371,8 @@ class PageTranslationService extends ChangeNotifier {
     }
   }
 
-  Future<StoredPage> _recognizeAndTranslate(DecodedPage page) async {
+  Future<StoredPage> _recognizeAndTranslate(
+      DecodedPage page, String pageKey) async {
     var problem = this.problem;
     if (problem != null) {
       throw TranslationException(TranslationFailure.other, problem.name);
@@ -378,7 +386,9 @@ class PageTranslationService extends ChangeNotifier {
     if (blocks.isEmpty) return StoredPage(width, height, const []);
 
     var translations = await _limit(() =>
-        Translator(settings.activeProvider!, systemPrompt: settings.prompt)
+        Translator(settings.activeProvider!,
+                systemPrompt: settings.prompt,
+                onUsage: (usage) => onUsage?.call(pageKey, usage))
             .translate([for (var block in blocks) block.text], target));
     return StoredPage(width, height, [
       for (var i = 0; i < blocks.length; i++)

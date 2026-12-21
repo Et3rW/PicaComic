@@ -3,6 +3,7 @@ import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
+import 'package:pica_comic/foundation/page_translation/translator.dart';
 import 'package:pica_comic/tools/translations.dart';
 
 /// Which tasks the page shows.
@@ -116,6 +117,16 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
   }
 }
 
+/// What a translation cost, in tokens, for the user to read.
+String tokenUsageText(TokenUsage usage) {
+  String short(int n) => n < 1000 ? '$n' : '${(n / 1000).toStringAsFixed(1)}k';
+  return '输入 @i, 输出 @o token, 其中思考 @t'.tlParams({
+    'i': short(usage.input),
+    'o': short(usage.output),
+    't': short(usage.thinking),
+  });
+}
+
 class _TaskTile extends StatelessWidget {
   const _TaskTile(this.task);
 
@@ -155,6 +166,7 @@ class _TaskTile extends StatelessWidget {
           const SizedBox(height: 4),
           Text('$state  $progress',
               maxLines: 3, overflow: TextOverflow.ellipsis),
+          if (!task.usage.isEmpty) Text(tokenUsageText(task.usage)),
         ],
       ),
       trailing: Row(

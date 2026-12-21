@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
+import 'package:pica_comic/foundation/page_translation/translator.dart';
 import 'package:pica_comic/pages/settings/translation_tasks_page.dart';
 import 'package:pica_comic/tools/translations.dart';
 
@@ -123,6 +124,19 @@ void main() {
     }
     expect(chip('成功 (2)'), findsOneWidget);
     expect(find.text('已完成  成功 3/3'), findsNWidgets(2));
+  });
+
+  testWidgets('a task shows the tokens of its own chapter', (tester) async {
+    add('a');
+    add('b');
+    tasks.addUsage('a@1@0',
+        const TokenUsage(input: 400, output: 1500, thinking: 1300));
+    tasks.addUsage('a@1@1', const TokenUsage(input: 800, output: 100));
+    tasks.addUsage('a@12@0', const TokenUsage(input: 9, output: 9));
+    await tester.pumpWidget(const MaterialApp(home: TranslationTasksPage()));
+    await tester.pump();
+    expect(find.text('输入 1.2k, 输出 1.6k token, 其中思考 1.3k'), findsOneWidget);
+    expect(find.textContaining('token'), findsOneWidget);
   });
 
   testWidgets('a filter with no task says so, and retry-all is hidden',

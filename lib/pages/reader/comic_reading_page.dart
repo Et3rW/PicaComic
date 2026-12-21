@@ -741,6 +741,11 @@ class ComicReadingPage extends StatelessWidget {
                 "${batch.failed > 0 ? ", ${"失败".tl}: ${batch.failed}" : ""}",
               ),
             ),
+          if (logic.translationTask case var task? when !task.usage.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(tokenUsageText(task.usage)),
+            ),
           if (logic.translateAll && pageKey != null)
             SimpleDialogOption(
               onPressed: () async {

@@ -50,6 +50,55 @@ void main() {
       expect(jsonDecode(messages[1]['content'] as String), {'lines': lines});
     });
 
+    test('DeepSeek is told not to reason; others get no such field',
+        () async {
+      http.on('/chat/completions', (_) => FakeResponse(jsonEncode({
+            'choices': [
+              {'message': {'content': answer}},
+            ],
+            'usage': {
+              'prompt_tokens': 400,
+              'completion_tokens': 900,
+              'completion_tokens_details': {'reasoning_tokens': 700},
+            },
+          })));
+      final usages = <TokenUsage>[];
+      Future<Map<String, dynamic>> send(String url, [ThinkingMode? mode]) async {
+        await Translator(
+                provider(TranslatorKind.openai, url: url)
+                    .copyWith(thinking: mode),
+                onUsage: usages.add)
+            .translate(lines, zh);
+        return body();
+      }
+
+      const deepSeek = 'https://api.deepseek.com/v1';
+      expect((await send(deepSeek))['thinking'], {'type': 'disabled'});
+      final low = await send(deepSeek, ThinkingMode.low);
+      expect(low['reasoning_effort'], 'low');
+      expect(low.containsKey('thinking'), isFalse);
+      for (final sent in [
+        await send(deepSeek, ThinkingMode.standard),
+        await send('https://api.example/v1'),
+        await send('https://notdeepseek.com/v1'),
+      ]) {
+        expect(sent.keys, unorderedEquals(['model', 'messages']));
+      }
+      expect(usages, hasLength(5));
+      expect([usages[0].input, usages[0].output, usages[0].thinking],
+          [400, 900, 700]);
+    });
+
+    test('a provider saved before the setting existed does not reason', () {
+      final json = provider(TranslatorKind.openai).toJson()..remove('thinking');
+      expect(TranslatorProvider.fromJson(json)!.thinking, ThinkingMode.off);
+      final low = provider(TranslatorKind.openai)
+          .copyWith(thinking: ThinkingMode.low);
+      expect(TranslatorProvider.fromJson(low.toJson())!.thinking,
+          ThinkingMode.low);
+      expect(low.withId('x').thinking, ThinkingMode.low);
+    });
+
     test('no key, no Authorization header (a local server)', () async {
       http.text('127.0.0.1:11434/v1/chat/completions', jsonEncode({
         'choices': [
