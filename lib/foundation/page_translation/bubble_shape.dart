@@ -631,31 +631,43 @@ _RawShape _detectSingle(RgbaImage image, BlockRegion block, PixelRect? bubble) {
   var reached = Uint8List(w * h);
   var stack = Int32List(w * h);
 
-  int floodComponent(int seedIdx, Uint8List target, Uint8List? skip) {
+  // Areas already flooded. Each is a slice of [stack], which doubles as the
+  // queue: areas never overlap, so all of them together fit in it.
+  var seen = Uint8List(w * h);
+  var used = 0;
+
+  /// Floods the area around [seedIdx] into `stack[used, end)`, returns `end`
+  /// and whether the area reaches a window edge that is not the page's edge.
+  (int, bool) floodComponent(int seedIdx) {
     var sr = rArr[seedIdx], sg = gArr[seedIdx], sb = bArr[seedIdx];
-    var sp = 0;
-    stack[sp++] = seedIdx;
-    target[seedIdx] = 1;
-    var count = 1;
-    while (sp > 0) {
-      var i = stack[--sp];
+    var head = used, end = used;
+    var touchesEdge = false;
+    stack[end++] = seedIdx;
+    seen[seedIdx] = 1;
+    while (head < end) {
+      var i = stack[head++];
       var x = i % w;
       var y = i ~/ w;
+      if ((checkTop && y == 0) ||
+          (checkBottom && y == h - 1) ||
+          (checkLeft && x == 0) ||
+          (checkRight && x == w - 1)) {
+        touchesEdge = true;
+      }
       for (var d = 0; d < 4; d++) {
         var nx = x + _dx4[d];
         var ny = y + _dy4[d];
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         var ni = ny * w + nx;
-        if (target[ni] != 0 || (skip != null && skip[ni] != 0)) continue;
+        if (seen[ni] != 0) continue;
         if (colorDist(rArr[ni], gArr[ni], bArr[ni], sr, sg, sb) <= _floodTolerance &&
             colorDist(rArr[ni], gArr[ni], bArr[ni], bgR, bgG, bgB) <= _globalColorCap) {
-          target[ni] = 1;
-          stack[sp++] = ni;
-          count++;
+          seen[ni] = 1;
+          stack[end++] = ni;
         }
       }
     }
-    return count;
+    return (end, touchesEdge);
   }
 
   int countBorderHits(Uint8List mask, {required bool interiorOnly}) {
@@ -689,35 +701,28 @@ _RawShape _detectSingle(RgbaImage image, BlockRegion block, PixelRect? bubble) {
   // reaches the window's edge lies outside, where the corners of the text box
   // stick out of a round bubble.
   var reachedCount = 0;
-  var seen = Uint8List(w * h);
-  Uint8List? main;
-  var mainCount = 0;
-  var closed = <(Uint8List, int)>[];
+  var mainStart = 0, mainEnd = 0;
+  void reach(int start, int end) {
+    for (var k = start; k < end; k++) {
+      if (reached[stack[k]] == 0) {
+        reached[stack[k]] = 1;
+        reachedCount++;
+      }
+    }
+  }
+
   for (var idx in [...interiorSeeds, ...ringSeeds]) {
     if (seen[idx] != 0 || !isSeedBg(idx)) continue;
-    var part = Uint8List(w * h);
-    var count = floodComponent(idx, part, seen);
-    for (var k = 0; k < part.length; k++) {
-      if (part[k] != 0) seen[k] = 1;
-    }
-    if (countBorderHits(part, interiorOnly: true) == 0) {
-      closed.add((part, count));
-    }
-    if (count > mainCount) {
-      main = part;
-      mainCount = count;
+    var start = used;
+    var (end, touchesEdge) = floodComponent(idx);
+    used = end;
+    if (!touchesEdge) reach(start, end);
+    if (end - start > mainEnd - mainStart) {
+      mainStart = start;
+      mainEnd = end;
     }
   }
-  for (var (part, count) in [
-    if (main != null) (main, mainCount),
-    for (var c in closed)
-      if (!identical(c.$1, main)) c,
-  ]) {
-    for (var k = 0; k < part.length; k++) {
-      if (part[k] != 0) reached[k] = 1;
-    }
-    reachedCount += count;
-  }
+  reach(mainStart, mainEnd);
 
   if (reachedCount == 0) return _fallbackRaw(block, bubble, bgColor);
 

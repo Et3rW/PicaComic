@@ -125,6 +125,17 @@ void main() {
       expect(tilesWide.last.$2, 3000);
     });
 
+    test('slivers are not cut into hundreds of tiles', () {
+      for (final (w, h) in [(2000, 4), (6000, 1), (4, 2000), (90, 6000)]) {
+        final (axis, tiles) = computeLongTiles(w, h);
+        expect(axis, isNull, reason: '$w x $h');
+        expect(tiles, [(0, h)]);
+      }
+      final (axis, tiles) = computeLongTiles(320, 6000);
+      expect(axis, TileAxis.y);
+      expect(tiles.length, lessThan(50));
+    });
+
     test('box spanning two tiles is merged across the cut', () {
       const tiles = [(0, 1200), (900, 2100)];
       final perTile = [

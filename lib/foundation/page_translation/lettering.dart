@@ -1717,6 +1717,11 @@ double _breakBoundaryPenalty(_Token lastTok, bool brokeOnSpace) {
   return brokeOnSpace ? 0.06 : 0.38;
 }
 
+/// Texts with more tokens are broken by the sum of their tokens' widths.
+/// Measuring every candidate line runs on the UI isolate and would freeze it
+/// for seconds.
+const _maxMeasuredTokens = 80;
+
 _BreakResult? _breakTokensBalanced(
   List<_Token> tokens, {
   required List<double> capacities,
@@ -1826,7 +1831,7 @@ _BreakResult? _breakTokensBalanced(
         if (kinsokuBad && strictKinsoku) continue;
 
         var ext = approxExt;
-        if (!vertical && approxExt > cap * 0.85) {
+        if (!vertical && n <= _maxMeasuredTokens && approxExt > cap * 0.85) {
           var buf = StringBuffer();
           for (var t = effS; t < effE; t++) {
             buf.write(toks[t].text);

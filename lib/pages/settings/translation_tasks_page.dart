@@ -65,7 +65,10 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
                   message: '清除已完成'.tl,
                   child: IconButton(
                     icon: const Icon(Icons.clear_all),
-                    onPressed: tasks.clearFinished,
+                    onPressed: () {
+                      list.where((task) => !task.isActive).forEach(_stopRedo);
+                      tasks.clearFinished();
+                    },
                   ),
                 ),
             ],
@@ -185,11 +188,7 @@ class _TaskTile extends StatelessWidget {
             child: IconButton(
               icon: Icon(task.isActive ? Icons.close : Icons.delete_outline),
               onPressed: () {
-                if (task.isActive) {
-                  // Pages not translated again yet keep what they have.
-                  PageTranslationService.instance
-                      .stopRedo('${task.comicKey}@${task.ep}@');
-                }
+                _stopRedo(task);
                 TranslationTasks.instance.cancel(task);
               },
             ),
@@ -199,3 +198,7 @@ class _TaskTile extends StatelessWidget {
     );
   }
 }
+
+/// Pages of [task] not translated again yet keep what they have.
+void _stopRedo(TranslationTask task) => PageTranslationService.instance
+    .stopRedo('${task.comicKey}@${task.ep}@');

@@ -248,6 +248,9 @@ class PageTranslationService extends ChangeNotifier {
   /// or has nothing to translate, otherwise why it failed.
   Future<String?> translateInBackground(
       Stream<DownloadProgress> source, String pageKey) async {
+    // Started or retried on purpose: pages that failed to be redone get
+    // another try.
+    if (_redoFailed.remove(keyFor(pageKey))) _redo.add(keyFor(pageKey));
     // Already drawn for the current render settings: nothing to load or pay for.
     if (!_redo.contains(keyFor(pageKey)) &&
         await CacheManager().findCache(renderKeyFor(pageKey)) != null) {
@@ -313,9 +316,27 @@ class PageTranslationService extends ChangeNotifier {
     _setStatus(
         storeKey, const PageTranslationStatus(PageTranslationState.working));
 
+    var stored = store.get(storeKey);
+    // Pages that only need drawing wait for neither OCR nor the service. A
+    // whole page is held in memory several times over meanwhile, so only a
+    // few are drawn at once.
+    if (stored != null && !redo) {
+      return _drawing.run(() async {
+        var page = await decodePage(original);
+        try {
+          return await _draw(original, page, stored!, storeKey, renderKey,
+              round: round,
+              mode: mode,
+              orientation: orientation,
+              targetCode: targetCode);
+        } finally {
+          page.dispose();
+        }
+      });
+    }
+
     var page = await decodePage(original);
     try {
-      var stored = store.get(storeKey);
       String? failure;
       if (stored == null || redo) {
         try {
@@ -327,6 +348,13 @@ class PageTranslationService extends ChangeNotifier {
               store.put(storeKey, result);
               _redo.remove(storeKey);
               return result;
+            } catch (_) {
+              // Do not pay again every time the page is shown, unless it was
+              // asked for once more meanwhile.
+              if (_rounds[storeKey] == round && _redo.remove(storeKey)) {
+                _redoFailed.add(storeKey);
+              }
+              rethrow;
             } finally {
               _translating.remove(storeKey);
             }
@@ -338,37 +366,59 @@ class PageTranslationService extends ChangeNotifier {
           failure = _messageOf(e);
         }
       }
-      var failed = failure == null
-          ? null
-          : PageTranslationStatus(PageTranslationState.failed, failure);
-      if (stored.blocks.isEmpty) {
-        _setStatus(
-            storeKey,
-            failed ??
-                const PageTranslationStatus(PageTranslationState.noText));
-        return original;
-      }
-      var bytes = await renderTranslatedPage(
-        page.image,
-        _scaled(stored, page.image.width, page.image.height),
-        rgba: page.rgba,
-        mode: mode,
-        orientation: orientation,
-        targetLanguageCode: targetCode,
-      );
-      if (failed != null) {
-        _setStatus(storeKey, failed);
-        return bytes;
-      }
-      // Asked to be done again meanwhile: this drawing is out of date.
-      if (_rounds[storeKey] != round) return bytes;
-      await CacheManager().writeCache(renderKey, bytes, _renderedLifetime);
-      _setStatus(
-          storeKey, const PageTranslationStatus(PageTranslationState.done));
-      return bytes;
+      var result = stored;
+      return await _drawing.run(() => _draw(
+          original, page, result, storeKey, renderKey,
+          round: round,
+          mode: mode,
+          orientation: orientation,
+          targetCode: targetCode,
+          failure: failure));
     } finally {
       page.dispose();
     }
+  }
+
+  /// Draws [stored] onto [page]. With a [failure] to redo the page, the
+  /// drawing is shown but not kept.
+  Future<Uint8List> _draw(
+    Uint8List original,
+    DecodedPage page,
+    StoredPage stored,
+    String storeKey,
+    String renderKey, {
+    required int? round,
+    required TranslationLetteringMode mode,
+    required TranslationOrientation orientation,
+    required String targetCode,
+    String? failure,
+  }) async {
+    var failed = failure == null
+        ? null
+        : PageTranslationStatus(PageTranslationState.failed, failure);
+    if (stored.blocks.isEmpty) {
+      _setStatus(storeKey,
+          failed ?? const PageTranslationStatus(PageTranslationState.noText));
+      return original;
+    }
+    var bytes = await renderTranslatedPage(
+      page.image,
+      _scaled(stored, page.image.width, page.image.height),
+      rgba: page.rgba,
+      mode: mode,
+      orientation: orientation,
+      targetLanguageCode: targetCode,
+    );
+    if (failed != null) {
+      _setStatus(storeKey, failed);
+      return bytes;
+    }
+    // Asked to be done again meanwhile: this drawing is out of date.
+    if (_rounds[storeKey] != round) return bytes;
+    await CacheManager().writeCache(renderKey, bytes, _renderedLifetime);
+    _setStatus(
+        storeKey, const PageTranslationStatus(PageTranslationState.done));
+    return bytes;
   }
 
   Future<StoredPage> _recognizeAndTranslate(
@@ -385,7 +435,7 @@ class PageTranslationService extends ChangeNotifier {
     ];
     if (blocks.isEmpty) return StoredPage(width, height, const []);
 
-    var translations = await _limit(() =>
+    var translations = await _requests.run(() =>
         Translator(settings.activeProvider!,
                 systemPrompt: settings.prompt,
                 onUsage: (usage) => onUsage?.call(pageKey, usage))
@@ -435,28 +485,19 @@ class PageTranslationService extends ChangeNotifier {
 
   // At most two translation requests at a time, so flipping quickly through
   // a chapter does not trip a service's rate limit.
-  var _active = 0;
-  final _waiting = <Completer<void>>[];
+  final _requests = _Slots(2);
 
-  Future<T> _limit<T>(Future<T> Function() request) async {
-    while (_active >= 2) {
-      var turn = Completer<void>();
-      _waiting.add(turn);
-      await turn.future;
-    }
-    _active++;
-    try {
-      return await request();
-    } finally {
-      _active--;
-      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
-    }
-  }
+  /// Pages drawn at the same time.
+  final _drawing = _Slots(2);
 
   /// Pages to recognize and translate again although [store] has them, by
   /// their keys there. Not kept across restarts: whatever was not done again
   /// by then goes on showing the translation it has.
   final _redo = <String>{};
+
+  /// Pages whose [redo] failed. They show the translation they have until the
+  /// chapter is started or retried, or the page is asked for again.
+  final _redoFailed = <String>{};
 
   /// How often each page was asked to be done again.
   final _rounds = <String, int>{};
@@ -469,6 +510,7 @@ class PageTranslationService extends ChangeNotifier {
     for (var pageKey in pageKeys) {
       var storeKey = keyFor(pageKey);
       _redo.add(storeKey);
+      _redoFailed.remove(storeKey);
       _rounds[storeKey] = (_rounds[storeKey] ?? 0) + 1;
       _statuses.remove(storeKey);
       drawn.add(storeKey);
@@ -489,8 +531,11 @@ class PageTranslationService extends ChangeNotifier {
   /// Gives up [redo] for the pages whose keys start with [prefix] that were
   /// not done yet: they keep the translation they have.
   void stopRedo(String prefix) {
-    var start = keyFor(prefix);
-    _redo.removeWhere((key) => key.startsWith(start));
+    // Whatever the target language was when they were asked for.
+    bool matches(String key) =>
+        key.split('@').skip(3).join('@').startsWith(prefix);
+    _redo.removeWhere(matches);
+    _redoFailed.removeWhere(matches);
   }
 
   /// Drops every stored translation. Rendered pages still in the image cache
@@ -498,7 +543,32 @@ class PageTranslationService extends ChangeNotifier {
   void clearAll() {
     store.clear();
     _redo.clear();
+    _redoFailed.clear();
     _statuses.clear();
     notifyListeners();
+  }
+}
+
+/// Lets at most [count] jobs run at a time, first come first served.
+class _Slots {
+  _Slots(this.count);
+
+  final int count;
+  var _active = 0;
+  final _waiting = <Completer<void>>[];
+
+  Future<T> run<T>(Future<T> Function() job) async {
+    while (_active >= count) {
+      var turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future;
+    }
+    _active++;
+    try {
+      return await job();
+    } finally {
+      _active--;
+      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+    }
   }
 }

@@ -41,6 +41,10 @@ double rectIou(PixelRect a, PixelRect b) {
   return union > 0 ? inter / union : 0.0;
 }
 
+/// Pages narrower or longer than this are not worth cutting into tiles.
+const _minTiledSide = 64;
+const _maxTiledRatio = 50;
+
 /// Computes overlapping tiles along the long axis when a page's aspect ratio
 /// exceeds [BubbleDetector.longAspectRatio]. Returns `null` axis when the page
 /// should be run in one piece.
@@ -58,6 +62,12 @@ double rectIou(PixelRect a, PixelRect b) {
     shortSide = height;
     longSide = width;
   } else {
+    return (null, [(0, height)]);
+  }
+
+  // A divider line or a sliver of a strip holds no readable text, but would be
+  // cut into hundreds of tiles that keep the one OCR worker busy for minutes.
+  if (shortSide < _minTiledSide || longSide > shortSide * _maxTiledRatio) {
     return (null, [(0, height)]);
   }
 

@@ -292,6 +292,30 @@ void main() {
       expect(kept(key), ['丙', '丁']);
     });
 
+    test('a page that failed to be redone is not paid for again when shown',
+        () async {
+      const key = 'comic@4@0';
+      answerWith(['甲', '乙']);
+      await service.translate(page, key);
+      await service.redo([key]);
+      http.on('llm.example/v1/chat/completions',
+          (_) => FakeResponse('no quota', status: 429));
+      await service.translate(page, key);
+      expect(service.statusOf(key)!.state, PageTranslationState.failed);
+      final before = requests();
+      final runs = ocrRuns;
+      await service.translate(page, key);
+      await service.translate(page, key);
+      expect(requests(), before);
+      expect(ocrRuns, runs);
+
+      // Given up: starting the chapter again does not redo it either.
+      service.stopRedo('comic@4@');
+      expect(await service.translateInBackground(source(), key), isNull);
+      expect(requests(), before);
+      expect(kept(key), ['甲', '乙']);
+    });
+
     test('redoing a chapter covers all its pages, and can be given up',
         () async {
       const keys = ['comic@3@0', 'comic@3@1', 'comic@3@2'];
