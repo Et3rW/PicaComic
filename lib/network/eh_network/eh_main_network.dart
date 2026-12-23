@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart';
 import 'package:pica_comic/comic_source/built_in/ehentai.dart';
@@ -13,6 +14,7 @@ import 'package:pica_comic/network/cache_network.dart';
 import 'package:pica_comic/network/cookie_jar.dart';
 import 'package:pica_comic/network/eh_network/eh_models.dart';
 import 'package:pica_comic/network/eh_network/get_gallery_id.dart';
+import 'package:pica_comic/network/eh_network/unexpected_page.dart';
 import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/pages/pre_search_page.dart';
 import 'package:pica_comic/tools/extensions.dart';
@@ -552,19 +554,38 @@ class EhNetwork {
     return Comment(id, name, content, time, score, vote);
   }
 
+  /// Wait before asking again when the site answers a gallery link with
+  /// something else.
+  @visibleForTesting
+  static Duration galleryRetryDelay = const Duration(milliseconds: 1500);
+
   ///从漫画详情页链接中获取漫画详细信息
   Future<Res<Gallery>> getGalleryInfo(String link, [bool setNW = true]) async {
     try {
-      var res =
-          await request(link, expiredTime: CacheExpiredTime.no, setNW: setNW);
-      if (res.error) {
-        return Res(null, errorMessage: res.errorMessage);
+      late Res<String> res;
+      late dom.Document document;
+      for (var retried = false;; retried = true) {
+        res = await request(link,
+            expiredTime: CacheExpiredTime.no, setNW: setNW);
+        if (res.error) {
+          return Res(null, errorMessage: res.errorMessage);
+        }
+        if (res.data.contains("Content Warning") &&
+            res.data.contains("Never Warn Me Again")) {
+          return const Res(null, errorMessage: "Content Warning");
+        }
+        document = parse(res.data);
+        final unexpected = UnexpectedEhPage.check(document, res.data);
+        if (unexpected == null) break;
+        LogManager.addLog(LogLevel.error, "Eh gallery page",
+            "$link\n${unexpected.summary}\nretried: $retried");
+        if (retried || unexpected.isLimited) {
+          return Res(null,
+              errorMessage: unexpected.message ??
+                  "网站返回的不是画廊页面，请稍后重试，或检查登录和网络".tl);
+        }
+        await Future.delayed(galleryRetryDelay);
       }
-      if (res.data.contains("Content Warning") &&
-          res.data.contains("Never Warn Me Again")) {
-        return const Res(null, errorMessage: "Content Warning");
-      }
-      var document = parse(res.data);
       //tags
       var tags = <String, List<String>>{};
       var tagLists =

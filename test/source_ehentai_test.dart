@@ -1,14 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pica_comic/base.dart';
 import 'package:pica_comic/comic_source/built_in/ehentai.dart';
+import 'package:pica_comic/foundation/log.dart';
 import 'package:pica_comic/network/eh_network/eh_main_network.dart';
 import 'package:pica_comic/network/eh_network/eh_models.dart';
+import 'package:pica_comic/tools/translations.dart';
 
 import 'support/fake_http.dart';
 
 // Fixtures are pages saved from e-hentai.org (see doc/source-tests.md).
 void main() {
   final http = useFakeHttp();
+  setUpAll(() => AppTranslation.translations = {});
   const galleryLink = 'https://e-hentai.org/g/4331550/a41fff6a79/';
 
   Future<List<EhGalleryBrief>> list(String mode) async {
@@ -140,6 +143,65 @@ void main() {
       expect(first.data, 'https://e-hentai.org/s/c301571671/4331550-1');
       final second = await EhNetwork().getReaderLink(galleryLink, 2);
       expect(second.data, 'https://e-hentai.org/s/5ea288ff22/4331550-2');
+    });
+
+    group('when the site answers with something else', () {
+      const link = 'https://e-hentai.org/g/2/other/';
+      setUp(() {
+        final delay = EhNetwork.galleryRetryDelay;
+        EhNetwork.galleryRetryDelay = Duration.zero;
+        addTearDown(() => EhNetwork.galleryRetryDelay = delay);
+        LogManager.clear();
+      });
+
+      var requests = 0;
+
+      /// Sends [pages] in order; the last one answers every later request.
+      void answer(List<Object> pages) {
+        requests = 0;
+        http.on('/g/2/other/', (_) {
+          requests++;
+          return FakeResponse(
+              pages[requests <= pages.length ? requests - 1 : pages.length - 1]);
+        });
+      }
+
+      String logged() => LogManager.logs
+          .where((log) => log.title == 'Eh gallery page')
+          .map((log) => log.content)
+          .join();
+
+      test('it asks once more', () async {
+        answer([
+          '<html><head><title>Odd</title></head><body>private</body></html>',
+          fixture('eh/gallery.html'),
+        ]);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.errorMessage, isNull);
+        expect(res.data.title, 'Sample Gallery');
+        expect(requests, 2);
+        expect(logged(), allOf(contains('title: Odd'), contains('h1#gn')));
+        expect(logged(), isNot(contains('private')));
+      });
+
+      test('a page that stays wrong gives a readable error', () async {
+        answer(['<html><body><p>Something else</p></body></html>']);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.errorMessage, contains('网站返回的不是画廊页面'));
+        expect(requests, 2);
+      });
+
+      test('a short message is shown as it is', () async {
+        answer(['Key missing, or incorrect key provided.']);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.errorMessage, 'Key missing, or incorrect key provided.');
+      });
+
+      test('a limit or a ban is not asked again', () async {
+        answer(['<html><body>You have exceeded your viewing limits.</body></html>']);
+        expect((await EhNetwork().getGalleryInfo(link)).error, isTrue);
+        expect(requests, 1);
+      });
     });
 
     test('content warning page is reported as such', () async {
