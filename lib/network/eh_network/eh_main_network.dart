@@ -110,11 +110,22 @@ class EhNetwork {
     return cookiesStr;
   }
 
+  /// A gallery page with its links to the reader pages.
+  static bool isThumbnailPage(String html) => html.contains('id="gdt"');
+
+  /// The page of one image, or the multi-page viewer.
+  static bool isReaderPage(String html) =>
+      html.contains('id="i3"') || html.contains('mpvkey');
+
   ///从url获取数据, 在请求时设置了cookie
+  ///
+  /// An answer that fails [isExpected] is still returned, but not kept in the
+  /// cache, so that trying again asks the site instead of repeating it.
   Future<Res<String>> request(String url,
       {Map<String, String>? headers,
       CacheExpiredTime expiredTime = CacheExpiredTime.short,
-      bool setNW = true}) async {
+      bool setNW = true,
+      bool Function(String html)? isExpected}) async {
     await getCookies(setNW, url);
     var options = BaseOptions(
         connectTimeout: const Duration(seconds: 8),
@@ -145,6 +156,9 @@ class EhNetwork {
         dio.delete(url);
         return const Res(null,
             errorMessage: "Your IP address has been temporarily banned");
+      }
+      if (isExpected != null && !isExpected(data.data)) {
+        await dio.delete(url);
       }
       return Res(data.data);
     } on DioException catch (e) {
@@ -762,6 +776,9 @@ class EhNetwork {
 
   Future<Res<String>> getReaderLink(String gLink, int page) async {
     var res = await _getReaderLinks(gLink, 1);
+    if (res.error) {
+      return Res.fromErrorRes(res);
+    }
     if (page <= res.data.length) {
       return Res(res.data[page - 1]);
     }
@@ -785,7 +802,7 @@ class EhNetwork {
       await Future.delayed(const Duration(milliseconds: 200));
     }
     loadingReaderLinks.add(url);
-    var res = await request(url);
+    var res = await request(url, isExpected: isThumbnailPage);
     loadingReaderLinks.remove(url);
     if (res.error) {
       return Res(null, errorMessage: res.errorMessage);
@@ -797,6 +814,16 @@ class EhNetwork {
       for (var link in links) {
         urls_.add(link.attributes["href"]!);
       }
+      if (urls_.isEmpty) {
+        final unexpected = UnexpectedEhPage.check(temp, res.data);
+        if (unexpected != null) {
+          LogManager.addLog(LogLevel.error, "Eh gallery page",
+              "$url\n${unexpected.summary}");
+        }
+        return Res(null,
+            errorMessage: unexpected?.message ??
+                "网站返回的不是画廊页面，请稍后重试，或检查登录和网络".tl);
+      }
       return Res(urls_);
     } catch (e, s) {
       LogManager.addLog(LogLevel.error, "Data Analysis", "$e\n$s");
@@ -806,7 +833,8 @@ class EhNetwork {
 
   Future<(String image, String? nl)> getImageLinkWithNL(
       String gid, String imgKey, int p, String nl) async {
-    var res = await request("$ehBaseUrl/s/$imgKey/$gid-$p?nl=$nl");
+    var res = await request("$ehBaseUrl/s/$imgKey/$gid-$p?nl=$nl",
+        isExpected: isReaderPage);
     if (res.error) {
       throw res.errorMessage ?? "error";
     } else {
@@ -824,7 +852,7 @@ class EhNetwork {
   // Deprecated due to page-wise decentralized thumbnail
   Future<Res<List<String>>> getThumbnailUrls(Gallery gallery) async {
     if (gallery.auth!["thumbnailKey"] == null) {
-      var res = await request(gallery.link);
+      var res = await request(gallery.link, isExpected: isThumbnailPage);
       if (res.error) {
         return Res.fromErrorRes(res);
       }
@@ -845,7 +873,8 @@ class EhNetwork {
   }
 
   Future<Res<List<String>>> getThumbnails(Gallery gallery, int page) async{
-    var res = await request("${gallery.link}?p=${page - 1}");
+    var res = await request("${gallery.link}?p=${page - 1}",
+        isExpected: isThumbnailPage);
     if(res.error){
       return Res.fromErrorRes(res);
     }

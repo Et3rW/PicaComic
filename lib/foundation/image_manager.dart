@@ -243,7 +243,8 @@ class ImageManager {
       }
       gallery.auth!["showKey"] = "loading";
       try {
-        var res = await EhNetwork().request(readerLink);
+        var res = await EhNetwork()
+            .request(readerLink, isExpected: EhNetwork.isReaderPage);
 
         var html = parse(res.data);
         var script = html
@@ -330,7 +331,8 @@ class ImageManager {
     }
 
     Future<(String, String, String?)> getImageFromHtml() async {
-      var res = await EhNetwork().request(readerLink);
+      var res = await EhNetwork()
+            .request(readerLink, isExpected: EhNetwork.isReaderPage);
       if (res.error) {
         throw res.errorMessage ?? "error";
       } else {

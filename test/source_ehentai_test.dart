@@ -197,6 +197,32 @@ void main() {
         expect(res.errorMessage, 'Key missing, or incorrect key provided.');
       });
 
+      test('reader links are asked for again, not taken from the cache',
+          () async {
+        answer(['<html><body>Odd</body></html>', fixture('eh/gallery.html')]);
+        final first = await EhNetwork().getReaderLink(link, 1);
+        expect(first.errorMessage, contains('网站返回的不是画廊页面'));
+        final second = await EhNetwork().getReaderLink(link, 1);
+        expect(second.data, 'https://e-hentai.org/s/c301571671/4331550-1');
+        // A good page is still cached.
+        await EhNetwork().getReaderLink(link, 2);
+        expect(requests, 2);
+      });
+
+      test('a wrong reader page is not kept in the cache', () async {
+        const reader = 'https://e-hentai.org/s/0000000000/2-1';
+        var asked = 0;
+        http.on('/s/0000000000/2-1', (_) => FakeResponse(
+            asked++ == 0 ? '<html>Odd</html>' : fixture('eh/reader.html')));
+        Future<String> load() async => (await EhNetwork()
+                .request(reader, isExpected: EhNetwork.isReaderPage))
+            .data;
+        expect(await load(), contains('Odd'));
+        expect(await load(), contains('showkey'));
+        await load();
+        expect(asked, 2);
+      });
+
       test('a limit or a ban is not asked again', () async {
         answer(['<html><body>You have exceeded your viewing limits.</body></html>']);
         expect((await EhNetwork().getGalleryInfo(link)).error, isTrue);
