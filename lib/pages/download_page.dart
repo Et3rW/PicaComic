@@ -1,9 +1,11 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliverGrid;
 import 'package:flutter/services.dart';
 import 'package:pica_comic/base.dart';
 import 'package:pica_comic/comic_source/comic_source.dart';
 import 'package:pica_comic/foundation/history.dart';
+import 'package:pica_comic/foundation/log.dart';
 import 'package:pica_comic/network/app_dio.dart';
 import 'package:pica_comic/network/base_comic.dart';
 import 'package:pica_comic/network/custom_download_model.dart';
@@ -191,42 +193,157 @@ class DownloadPageLogic extends StateController {
   String keyword = "";
   String keyword_ = "";
 
-  void change() {
-    loading = !loading;
-    try {
-      update();
-    } catch (e) {
-      //忽视
-    }
+  final searchController = TextEditingController();
+
+  final scrollController = ScrollController();
+
+  final gridKey = GlobalKey();
+
+  /// The comic the list was last held at, and the scroll offset then. While
+  /// the offset stays the same, the list keeps being held at that comic.
+  String? _anchorId;
+  double? _anchorPixels;
+
+  static List<DownloadedItem> _readRecords() {
+    final order = switch (appdata.settings[26][0]) {
+      "0" => 'time',
+      "1" => 'title',
+      "2" => 'subtitle',
+      "3" => 'size',
+      _ => throw UnimplementedError(),
+    };
+    final direction = appdata.settings[26][1] == "1" ? 'asc' : 'desc';
+    return DownloadManager().getAll(order, direction);
   }
+
+  /// Reads the records for a page that is showing its loading indicator.
+  void load() {
+    if (!loading) return;
+    baseComics = _readRecords();
+    comics = baseComics.toList();
+    resetSelected(comics.length);
+    loading = false;
+    update();
+  }
+
+  /// Reads the records again after some were added or deleted, without
+  /// losing the scroll position, the selection or the search.
+  void reload({bool exitSelecting = false}) {
+    // The records are read at the end of loading, so nothing is missed.
+    if (loading) return;
+    final List<DownloadedItem> items;
+    try {
+      items = _readRecords();
+    } catch (e, s) {
+      // The caller may be the download queue, which must go on.
+      LogManager.addLog(
+          LogLevel.error, "Download", "Failed to read the records:\n$e\n$s");
+      return;
+    }
+    final selectedIds = {
+      if (!exitSelecting)
+        for (int i = 0; i < selected.length; i++)
+          if (selected[i]) comics[i].id
+    };
+    final shown = items.where(_matchesKeyword).toList();
+    _holdPosition(comics, shown);
+    baseComics = items;
+    comics = shown;
+    selected = [for (var comic in shown) selectedIds.contains(comic.id)];
+    selectedNum = selected.where((e) => e).length;
+    if (exitSelecting) selecting = false;
+    update();
+  }
+
+  /// Moves the scroll offset by as much as the comic at the top of the
+  /// screen moves between [before] and [after].
+  void _holdPosition(List<DownloadedItem> before, List<DownloadedItem> after) {
+    final grid = gridKey.currentContext?.findRenderObject();
+    if (grid is! RenderSliverGrid ||
+        !grid.attached ||
+        grid.geometry == null ||
+        !scrollController.hasClients ||
+        before.isEmpty) {
+      return;
+    }
+    final position = scrollController.position;
+    final constraints = grid.constraints;
+    // Not constraints.scrollOffset: the page is not laid out while another
+    // one covers it.
+    final offset = position.pixels - constraints.precedingScrollExtent;
+    // At the top, new comics should come into view.
+    if (offset <= 0) return;
+
+    final layout = grid.gridDelegate.getLayout(constraints);
+    final newIndex = {for (int i = 0; i < after.length; i++) after[i].id: i};
+    // A record written again (a new chapter) moves by itself, so the list
+    // can't be held at it.
+    int? stays(int i) {
+      final index = newIndex[before[i].id];
+      return index != null && after[index].time == before[i].time
+          ? index
+          : null;
+    }
+
+    int? anchor;
+    if (_anchorPixels == position.pixels) {
+      final i = before.indexWhere((e) => e.id == _anchorId);
+      if (i >= 0 && stays(i) != null) anchor = i;
+    }
+    if (anchor == null) {
+      final first = layout
+          .getMinChildIndexForScrollOffset(offset + constraints.overlap)
+          .clamp(0, before.length - 1);
+      for (int i = first; i < before.length && anchor == null; i++) {
+        if (stays(i) != null) anchor = i;
+      }
+      for (int i = first - 1; i >= 0 && anchor == null; i--) {
+        if (stays(i) != null) anchor = i;
+      }
+    }
+    if (anchor == null) return;
+    double top(int i) => layout.getGeometryForChildIndex(i).scrollOffset;
+    final target = position.pixels + top(stays(anchor)!) - top(anchor);
+    position.correctBy((target < 0 ? 0.0 : target) - position.pixels);
+    _anchorId = before[anchor].id;
+    _anchorPixels = position.pixels;
+  }
+
+  bool _matchesKeyword(DownloadedItem item) =>
+      keyword_ == "" ||
+      item.name.toLowerCase().contains(keyword_) ||
+      item.subTitle.toLowerCase().contains(keyword_);
 
   void find() {
     if (keyword == keyword_) {
       return;
     }
     keyword_ = keyword;
-    comics.clear();
-    if (keyword == "") {
-      comics.addAll(baseComics);
-    } else {
-      for (var element in baseComics) {
-        if (element.name.toLowerCase().contains(keyword) ||
-            element.subTitle.toLowerCase().contains(keyword)) {
-          comics.add(element);
-        }
-      }
-    }
+    _anchorId = null;
+    comics = baseComics.where(_matchesKeyword).toList();
     resetSelected(comics.length);
   }
 
+  /// Starts over with the loading indicator, for when the whole list changes:
+  /// another order or another folder. See [reload] for anything smaller.
   @override
   void refresh() {
     searchMode = false;
+    keyword = "";
+    keyword_ = "";
+    _anchorId = null;
+    searchController.clear();
     selecting = false;
     selectedNum = 0;
     selected.clear();
     comics.clear();
-    change();
+    loading = true;
+    update();
+  }
+
+  void disposeControllers() {
+    searchController.dispose();
+    scrollController.dispose();
   }
 
   void resetSelected(int length) {
@@ -242,15 +359,10 @@ class DownloadPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return StateBuilder<DownloadPageLogic>(
         init: DownloadPageLogic(),
+        dispose: (logic) => logic.disposeControllers(),
         builder: (logic) {
           if (logic.loading) {
-            Future.wait([
-              getComics(logic),
-              Future.delayed(const Duration(milliseconds: 300))
-            ]).then((v) {
-              logic.resetSelected(logic.comics.length);
-              logic.change();
-            });
+            Future.delayed(const Duration(milliseconds: 300), logic.load);
             return const Scaffold(
               body: Center(
                 child: CircularProgressIndicator(),
@@ -260,6 +372,7 @@ class DownloadPage extends StatelessWidget {
             return Scaffold(
               floatingActionButton: buildFAB(context, logic),
               body: SmoothCustomScrollView(
+                controller: logic.scrollController,
                 slivers: [
                   buildAppbar(context, logic),
                   if (DownloadManager().unavailablePath != null)
@@ -293,34 +406,15 @@ class DownloadPage extends StatelessWidget {
   Widget buildComics(BuildContext context, DownloadPageLogic logic) {
     logic.find();
     final comics = logic.comics;
+    final indexes = {for (int i = 0; i < comics.length; i++) comics[i].id: i};
     return SliverGrid(
+      key: logic.gridKey,
       delegate: SliverChildBuilderDelegate(childCount: comics.length,
           (context, index) {
         return buildItem(context, logic, index);
-      }),
+      }, findChildIndexCallback: (key) => indexes[(key as ValueKey).value]),
       gridDelegate: SliverGridDelegateWithComics(),
     );
-  }
-
-  Future<void> getComics(DownloadPageLogic logic) async {
-    var order = '', direction = 'desc';
-    switch (appdata.settings[26][0]) {
-      case "0":
-        order = 'time';
-      case "1":
-        order = 'title';
-      case "2":
-        order = 'subtitle';
-      case "3":
-        order = 'size';
-      default:
-        throw UnimplementedError();
-    }
-    if (appdata.settings[26][1] == "1") {
-      direction = 'asc';
-    }
-    logic.comics = DownloadManager().getAll(order, direction);
-    logic.baseComics = logic.comics.toList();
   }
 
   Future<void> export(DownloadPageLogic logic) async {
@@ -432,12 +526,16 @@ class DownloadPage extends StatelessWidget {
   }
 
   Widget buildItem(BuildContext context, DownloadPageLogic logic, int index) {
+    // The list may change while a menu or a dialog of this item is open, so
+    // those use the comic and not its index.
+    final comic = logic.comics[index];
     bool selected = logic.selected[index];
-    var type = logic.comics[index].type.name;
-    if (logic.comics[index].type == DownloadType.other) {
-      type = (logic.comics[index] as CustomDownloadedItem).sourceName;
+    var type = comic.type.name;
+    if (comic.type == DownloadType.other) {
+      type = (comic as CustomDownloadedItem).sourceName;
     }
     return Padding(
+      key: ValueKey(comic.id),
       padding: const EdgeInsets.all(2),
       child: Container(
         decoration: BoxDecoration(
@@ -446,11 +544,11 @@ class DownloadPage extends StatelessWidget {
                 : Colors.transparent,
             borderRadius: const BorderRadius.all(Radius.circular(16))),
         child: DownloadedComicTile(
-          name: logic.comics[index].name,
-          author: logic.comics[index].subTitle,
-          imagePath: downloadManager.getCover(logic.comics[index].id),
+          name: comic.name,
+          author: comic.subTitle,
+          imagePath: downloadManager.getCover(comic.id),
           type: type,
-          tag: logic.comics[index].tags,
+          tag: comic.tags,
           onTap: () async {
             if (logic.selecting) {
               logic.selected[index] = !logic.selected[index];
@@ -460,12 +558,12 @@ class DownloadPage extends StatelessWidget {
               }
               logic.update();
             } else {
-              showInfo(index, logic, context);
+              showInfo(comic, logic, context);
             }
           },
           size: () {
-            if (logic.comics[index].comicSize != null) {
-              return logic.comics[index].comicSize!.toStringAsFixed(2);
+            if (comic.comicSize != null) {
+              return comic.comicSize!.toStringAsFixed(2);
             } else {
               return "未知大小".tl;
             }
@@ -483,19 +581,14 @@ class DownloadPage extends StatelessWidget {
               DesktopMenuEntry(
                 text: "阅读".tl,
                 onClick: () {
-                  logic.comics[index].read();
+                  comic.read();
                 },
               ),
               DesktopMenuEntry(
                 text: "删除".tl,
                 onClick: () {
                   showConfirmDialog(context, "确认删除".tl, "此操作无法撤销, 是否继续?".tl,
-                      () {
-                    downloadManager.delete([logic.comics[index].id]);
-                    logic.comics.removeAt(index);
-                    logic.selected.removeAt(index);
-                    logic.update();
-                  });
+                      () => deleteComics(logic, [comic.id]));
                 },
               ),
               DesktopMenuEntry(
@@ -538,8 +631,8 @@ class DownloadPage extends StatelessWidget {
                   );
                   Future<void>.delayed(const Duration(milliseconds: 500),
                       () async {
-                    var res = await exportComic(logic.comics[index].id,
-                        logic.comics[index].name, logic.comics[index].eps);
+                    var res = await exportComic(comic.id,
+                        comic.name, comic.eps);
                     App.globalBack();
                     if (res) {
                       //忽视
@@ -552,14 +645,14 @@ class DownloadPage extends StatelessWidget {
               DesktopMenuEntry(
                 text: "导出为pdf".tl,
                 onClick: () {
-                  exportAsPdf(logic.comics[index], logic);
+                  exportAsPdf(comic, logic);
                 },
               ),
               DesktopMenuEntry(
                 text: "查看漫画详情".tl,
                 onClick: () {
                   Future.delayed(const Duration(milliseconds: 300), () {
-                    toComicInfoPage(logic.comics[index]);
+                    toComicInfoPage(comic);
                   });
                 },
               ),
@@ -568,7 +661,7 @@ class DownloadPage extends StatelessWidget {
                 onClick: () {
                   Future.delayed(const Duration(milliseconds: 300), () {
                     var path =
-                        "${downloadManager.path}/${downloadManager.getDirectory(logic.comics[index].id)}";
+                        "${downloadManager.path}/${downloadManager.getDirectory(comic.id)}";
                     Clipboard.setData(ClipboardData(text: path));
                   });
                 },
@@ -582,16 +675,25 @@ class DownloadPage extends StatelessWidget {
 
   void toComicInfoPage(DownloadedItem comic) => _toComicInfoPage(comic);
 
-  void showInfo(int index, DownloadPageLogic logic, BuildContext context) {
+  Future<void> deleteComics(DownloadPageLogic logic, List<String> ids,
+      {bool exitSelecting = false}) async {
+    try {
+      await downloadManager.delete(ids);
+    } finally {
+      logic.reload(exitSelecting: exitSelecting);
+    }
+  }
+
+  void showInfo(DownloadedItem comic, DownloadPageLogic logic, BuildContext context) {
     if (UiMode.m1(context)) {
       showModalBottomSheet(
           context: context,
           builder: (context) {
-            return DownloadedComicInfoView(logic.comics[index], logic);
+            return DownloadedComicInfoView(comic, logic);
           });
     } else {
       showSideBar(App.globalContext!,
-          DownloadedComicInfoView(logic.comics[index], logic),
+          DownloadedComicInfoView(comic, logic),
           useSurfaceTintColor: true);
     }
   }
@@ -624,8 +726,8 @@ class DownloadPage extends StatelessWidget {
                                 comics.add(logic.comics[i].id);
                               }
                             }
-                            await downloadManager.delete(comics);
-                            logic.refresh();
+                            await deleteComics(logic, comics,
+                                exitSelecting: true);
                           },
                           child: Text("确认".tl)),
                     ],
@@ -645,6 +747,7 @@ class DownloadPage extends StatelessWidget {
       bool focus = logic.searchInit;
       logic.searchInit = false;
       return TextField(
+        controller: logic.searchController,
         focusNode: focus ? focusNode : null,
         decoration:
         InputDecoration(border: InputBorder.none, hintText: "搜索".tl),
@@ -831,6 +934,7 @@ class DownloadPage extends StatelessWidget {
               logic.searchInit = true;
               if (!logic.searchMode) {
                 logic.keyword = "";
+                logic.searchController.clear();
               }
               logic.update();
             },

@@ -40,6 +40,8 @@ class TextRecognizer {
     return TextLine(rect, text, confidence);
   }
 
+  void close() => _session.close();
+
   /// Crops [rect] into a [w] x [h] line as planar B, G, R floats in -1..1.
   static Float32List prepare(
       RgbaImage image, PixelRect rect, bool vertical, int w, int h) {

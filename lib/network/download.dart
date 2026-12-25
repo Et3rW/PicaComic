@@ -627,7 +627,7 @@ class DownloadManager with _DownloadDb implements Listenable {
       done.complete();
       _finishing = null;
     }
-    StateController.findOrNull<DownloadPageLogic>()?.refresh();
+    StateController.findOrNull<DownloadPageLogic>()?.reload();
     if (downloading.isNotEmpty) {
       //清除已完成的任务, 开始下一个任务
       downloading.first.start();
@@ -694,8 +694,10 @@ class DownloadManager with _DownloadDb implements Listenable {
   ///删除已下载的漫画
   Future<void> delete(List<String> ids) async {
     for (var id in ids) {
-      _deleteFromDb(id);
+      if (!isExists(id)) continue;
+      // Looked up in the record, so before the record is gone.
       var comic = Directory("$path/${getDirectory(id)}");
+      _deleteFromDb(id);
       try {
         comic.delete(recursive: true);
       } catch (e) {

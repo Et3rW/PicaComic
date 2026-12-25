@@ -2,54 +2,174 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:pica_comic/foundation/log.dart';
+
+import 'bubble_detector.dart';
 import 'ocr_types.dart';
 import 'ort.dart';
 import 'text_blocks.dart';
 import 'text_detector.dart';
 import 'text_recognizer.dart';
 
-/// The model files one OCR run needs.
+/// The model files one OCR run needs. When [bubbleDetector] is set, [detector]
+/// is the PP-OCRv6 tiny model and the bubble-first pipeline runs; otherwise
+/// [detector] is the legacy PP-OCRv4 model and the original pipeline runs.
 class OcrModelPaths {
   const OcrModelPaths({
     required this.detector,
     required this.recognizer,
     required this.dictionary,
+    this.bubbleDetector,
   });
 
   final String detector;
   final String recognizer;
   final String dictionary;
+  final String? bubbleDetector;
 
-  List<String> toList() => [detector, recognizer, dictionary];
+  bool get hasBubbleDetector => bubbleDetector != null;
+
+  List<String?> toList() => [detector, recognizer, dictionary, bubbleDetector];
 
   static OcrModelPaths fromList(List<dynamic> list) => OcrModelPaths(
         detector: list[0] as String,
         recognizer: list[1] as String,
         dictionary: list[2] as String,
+        bubbleDetector: list.length > 3 ? list[3] as String? : null,
       );
 }
 
 /// Detection, recognition and grouping for one page. Blocking: runs inside
 /// [OcrWorker]'s isolate (or directly in a test).
 class OcrEngine {
-  OcrEngine(OcrModelPaths paths, {int threads = 2})
-      : _detector = TextDetector(
-            OrtRuntime.open().openSession(paths.detector, threads: threads)),
-        _recognizer = TextRecognizer(
-            OrtRuntime.open().openSession(paths.recognizer, threads: threads),
-            File(paths.dictionary).readAsLinesSync());
+  factory OcrEngine(OcrModelPaths paths, {int threads = 2}) {
+    var runtime = OrtRuntime.open();
+    var useNew = paths.hasBubbleDetector;
+    var detector = useNew
+        ? TextDetector(
+            runtime.openSession(paths.detector, threads: threads),
+            pixelThreshold: TextDetector.v6PixelThreshold,
+            boxThreshold: TextDetector.v6BoxThreshold,
+            unclipRatio: TextDetector.v6UnclipRatio,
+          )
+        : TextDetector(runtime.openSession(paths.detector, threads: threads));
+    TextRecognizer recognizer;
+    try {
+      recognizer = TextRecognizer(
+        runtime.openSession(paths.recognizer, threads: threads),
+        File(paths.dictionary).readAsLinesSync(),
+      );
+    } catch (_) {
+      detector.close();
+      rethrow;
+    }
+    BubbleDetector? bubbleDetector;
+    String? initWarning;
+    if (useNew) {
+      try {
+        bubbleDetector = BubbleDetector(
+            runtime.openSession(paths.bubbleDetector!, threads: threads));
+      } catch (e) {
+        initWarning =
+            'Bubble detector failed to load, falling back to text detection: $e';
+      }
+    }
+    return OcrEngine._(
+      detector: detector,
+      recognizer: recognizer,
+      bubbleDetector: bubbleDetector,
+      detectLines: detector.detect,
+      detectTiledLines: detector.detectTiled,
+      recognizeLine: recognizer.read,
+      detectBubbles: bubbleDetector?.detect,
+      initialWarning: initWarning,
+    );
+  }
 
-  final TextDetector _detector;
-  final TextRecognizer _recognizer;
+  @visibleForTesting
+  OcrEngine.forTest({
+    required List<PixelRect> Function(RgbaImage) detectLines,
+    List<PixelRect> Function(RgbaImage)? detectTiledLines,
+    required TextLine Function(RgbaImage, PixelRect) recognizeLine,
+    List<BubbleDetection> Function(RgbaImage)? detectBubbles,
+    String? initialWarning,
+  }) : this._(
+          detectLines: detectLines,
+          detectTiledLines: detectTiledLines ?? detectLines,
+          recognizeLine: recognizeLine,
+          detectBubbles: detectBubbles,
+          initialWarning: initialWarning,
+        );
+
+  OcrEngine._({
+    TextDetector? detector,
+    TextRecognizer? recognizer,
+    BubbleDetector? bubbleDetector,
+    required List<PixelRect> Function(RgbaImage) detectLines,
+    required List<PixelRect> Function(RgbaImage) detectTiledLines,
+    required TextLine Function(RgbaImage, PixelRect) recognizeLine,
+    required List<BubbleDetection> Function(RgbaImage)? detectBubbles,
+    String? initialWarning,
+  })  : _detector = detector,
+        _recognizer = recognizer,
+        _bubbleDetector = bubbleDetector,
+        _detectLines = detectLines,
+        _detectTiledLines = detectTiledLines,
+        _recognizeLine = recognizeLine,
+        _detectBubbles = detectBubbles,
+        _pendingWarning = initialWarning,
+        _reportedBubbleError = initialWarning != null;
+
+  final TextDetector? _detector;
+  final TextRecognizer? _recognizer;
+  final BubbleDetector? _bubbleDetector;
+
+  final List<PixelRect> Function(RgbaImage) _detectLines;
+  final List<PixelRect> Function(RgbaImage) _detectTiledLines;
+  final TextLine Function(RgbaImage, PixelRect) _recognizeLine;
+  final List<BubbleDetection> Function(RgbaImage)? _detectBubbles;
+
+  String? _pendingWarning;
+  bool _reportedBubbleError;
 
   /// Lines the recognizer is less sure of than this are noise more often than
-  /// text: screentone, hair, speed lines.
+  /// text in the legacy pipeline: screentone, hair, speed lines.
   static const minConfidence = 0.6;
 
+  /// Confidence thresholds for the bubble-first pipeline.
+  static const bubbleBlockMinConfidence = 0.5;
+  static const freeTextMinConfidence = 0.7;
+  static const extraBlockMinConfidence = 0.75;
+  static const lineTextMinConfidence = 0.4;
+
+  /// Returns and clears the first bubble-detector fallback warning, if any.
+  String? takeWarning() {
+    var warning = _pendingWarning;
+    _pendingWarning = null;
+    return warning;
+  }
+
   List<TextBlock> read(RgbaImage image) {
+    if (_detectBubbles == null) return _readLegacy(image);
+    List<BubbleDetection> detections;
+    try {
+      detections = _detectBubbles(image);
+    } catch (e) {
+      if (!_reportedBubbleError) {
+        _reportedBubbleError = true;
+        _pendingWarning =
+            'Bubble detection failed, falling back to text detection: $e';
+      }
+      return _readLegacy(image);
+    }
+    return _readWithBubbles(image, detections);
+  }
+
+  List<TextBlock> _readLegacy(RgbaImage image) {
     var lines = <TextLine>[];
-    for (var box in _detector.detect(image)) {
-      var line = _recognizer.read(image, box);
+    for (var box in _detectLines(image)) {
+      var line = _recognizeLine(image, box);
       if (line.text.isNotEmpty && line.confidence >= minConfidence) {
         lines.add(line);
       }
@@ -58,6 +178,74 @@ class OcrEngine {
       for (var block in groupLines(image, lines))
         if (isWorthTranslating(block.text)) block,
     ];
+  }
+
+  List<TextBlock> _readWithBubbles(
+      RgbaImage image, List<BubbleDetection> detections) {
+    var lineBoxes = _detectTiledLines(image);
+    var candidates = buildBubbleBlocks(detections, lineBoxes);
+
+    var blocks = <TextBlock>[];
+    for (var candidate in candidates) {
+      bool vertical;
+      List<TextLine> lines;
+      String text;
+      double meanConfidence;
+
+      if (candidate.lineRects.isNotEmpty) {
+        vertical = isVerticalBlock(candidate.lineRects, candidate.rect);
+        var ordered = orderLineRects(candidate.lineRects, vertical);
+        lines = [for (var rect in ordered) _recognizeLine(image, rect)];
+        // Lines below lineTextMinConfidence stay in lineRects for layout/erasing
+        // but are excluded from the text sent to translation.
+        var kept = [
+          for (var line in lines)
+            if (line.text.isNotEmpty &&
+                line.confidence >= lineTextMinConfidence)
+              line,
+        ];
+        text = joinLines([for (var line in kept) line.text]);
+        meanConfidence = kept.isEmpty
+            ? 0.0
+            : kept.fold(0.0, (sum, line) => sum + line.confidence) /
+                kept.length;
+      } else {
+        vertical = candidate.rect.isVertical;
+        var whole = _recognizeLine(image, candidate.rect);
+        lines = const [];
+        text = whole.text;
+        meanConfidence = whole.confidence;
+      }
+
+      var threshold = switch (candidate.kind) {
+        BlockCandidateKind.bubbleText => bubbleBlockMinConfidence,
+        BlockCandidateKind.freeText => freeTextMinConfidence,
+        BlockCandidateKind.bubbleExtra ||
+        BlockCandidateKind.freeExtra =>
+          extraBlockMinConfidence,
+      };
+      if (meanConfidence < threshold || !isWorthTranslating(text)) continue;
+
+      var (background, foreground) = sampleColours(image, candidate.rect);
+      blocks.add(TextBlock(
+        rect: candidate.rect,
+        lines: lines,
+        text: text,
+        vertical: vertical,
+        background: background,
+        foreground: foreground,
+        bubble: candidate.bubble,
+      ));
+    }
+
+    blocks.sort((a, b) => compareBlockRects(a.rect, b.rect));
+    return blocks;
+  }
+
+  void close() {
+    _bubbleDetector?.close();
+    _detector?.close();
+    _recognizer?.close();
   }
 }
 
@@ -82,6 +270,7 @@ Map<String, dynamic> _blockToMap(TextBlock block) => {
       'vertical': block.vertical,
       'background': block.background,
       'foreground': block.foreground,
+      if (block.bubble != null) 'bubble': block.bubble!.toList(),
     };
 
 /// What the worker returns for one block: a [TextBlock] without the
@@ -94,6 +283,7 @@ class OcrBlock {
     required this.vertical,
     required this.background,
     required this.foreground,
+    this.bubble,
   });
 
   final PixelRect rect;
@@ -102,6 +292,7 @@ class OcrBlock {
   final bool vertical;
   final int background;
   final int foreground;
+  final PixelRect? bubble;
 
   static OcrBlock fromMap(Map<dynamic, dynamic> map) => OcrBlock(
         rect: PixelRect.fromList(map['rect'] as List),
@@ -113,6 +304,9 @@ class OcrBlock {
         vertical: map['vertical'] as bool,
         background: map['background'] as int,
         foreground: map['foreground'] as int,
+        bubble: map['bubble'] != null
+            ? PixelRect.fromList(map['bubble'] as List)
+            : null,
       );
 }
 
@@ -140,6 +334,9 @@ class OcrWorker {
           return;
         }
         var reply = message as List;
+        if (reply.length > 3 && reply[3] != null) {
+          Log.warning('Page Translation', reply[3] as String);
+        }
         var completer = _pending.remove(reply[0] as int);
         if (completer == null) return;
         if (reply[1] != null) {
@@ -197,8 +394,11 @@ class OcrWorker {
       var id = command[0] as int;
       try {
         var paths = OcrModelPaths.fromList(command[1] as List);
-        var signature = paths.toList().join('\n');
+        var signature = paths.toList().map((e) => e ?? '').join('\n');
         if (engine == null || loaded != signature) {
+          engine?.close();
+          engine = null;
+          loaded = null;
           engine = OcrEngine(paths);
           loaded = signature;
         }
@@ -207,13 +407,10 @@ class OcrWorker {
           command[3] as int,
           (command[4] as TransferableTypedData).materialize().asUint8List(),
         );
-        replies.send([
-          id,
-          null,
-          [for (var block in engine!.read(image)) _blockToMap(block)],
-        ]);
+        var blocks = [for (var block in engine!.read(image)) _blockToMap(block)];
+        replies.send([id, null, blocks, engine!.takeWarning()]);
       } catch (e) {
-        replies.send([id, '$e', null]);
+        replies.send([id, '$e', null, null]);
       }
     });
   }

@@ -3,6 +3,7 @@ import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
+import 'package:pica_comic/foundation/page_translation/translator.dart';
 import 'package:pica_comic/tools/translations.dart';
 
 /// Which tasks the page shows.
@@ -64,7 +65,10 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
                   message: '清除已完成'.tl,
                   child: IconButton(
                     icon: const Icon(Icons.clear_all),
-                    onPressed: tasks.clearFinished,
+                    onPressed: () {
+                      list.where((task) => !task.isActive).forEach(_stopRedo);
+                      tasks.clearFinished();
+                    },
                   ),
                 ),
             ],
@@ -116,6 +120,16 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
   }
 }
 
+/// What a translation cost, in tokens, for the user to read.
+String tokenUsageText(TokenUsage usage) {
+  String short(int n) => n < 1000 ? '$n' : '${(n / 1000).toStringAsFixed(1)}k';
+  return '输入 @i, 输出 @o token, 其中思考 @t'.tlParams({
+    'i': short(usage.input),
+    'o': short(usage.output),
+    't': short(usage.thinking),
+  });
+}
+
 class _TaskTile extends StatelessWidget {
   const _TaskTile(this.task);
 
@@ -155,6 +169,7 @@ class _TaskTile extends StatelessWidget {
           const SizedBox(height: 4),
           Text('$state  $progress',
               maxLines: 3, overflow: TextOverflow.ellipsis),
+          if (!task.usage.isEmpty) Text(tokenUsageText(task.usage)),
         ],
       ),
       trailing: Row(
@@ -172,7 +187,10 @@ class _TaskTile extends StatelessWidget {
             message: task.isActive ? '取消'.tl : '移除'.tl,
             child: IconButton(
               icon: Icon(task.isActive ? Icons.close : Icons.delete_outline),
-              onPressed: () => TranslationTasks.instance.cancel(task),
+              onPressed: () {
+                _stopRedo(task);
+                TranslationTasks.instance.cancel(task);
+              },
             ),
           ),
         ],
@@ -180,3 +198,7 @@ class _TaskTile extends StatelessWidget {
     );
   }
 }
+
+/// Pages of [task] not translated again yet keep what they have.
+void _stopRedo(TranslationTask task) => PageTranslationService.instance
+    .stopRedo('${task.comicKey}@${task.ep}@');

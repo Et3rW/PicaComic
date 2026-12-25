@@ -118,6 +118,44 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
               },
             ),
           ),
+          ListTile(
+            leading: const Icon(Icons.text_rotation_none),
+            title: Text('译文方向'.tl),
+            trailing: DropdownButton<TranslationOrientation>(
+              value: settings.orientation,
+              underline: const SizedBox(),
+              items: [
+                DropdownMenuItem(
+                    value: TranslationOrientation.followOriginal,
+                    child: Text('跟原文'.tl)),
+                DropdownMenuItem(
+                    value: TranslationOrientation.horizontal,
+                    child: Text('总是横排'.tl)),
+              ],
+              onChanged: (value) {
+                if (value != null) settings.setOrientation(value);
+              },
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.auto_fix_high),
+            title: Text('嵌字方式'.tl),
+            trailing: DropdownButton<TranslationLetteringMode>(
+              value: settings.letteringMode,
+              underline: const SizedBox(),
+              items: [
+                DropdownMenuItem(
+                    value: TranslationLetteringMode.erase,
+                    child: Text('擦掉原文再排'.tl)),
+                DropdownMenuItem(
+                    value: TranslationLetteringMode.cover,
+                    child: Text('用底色盖住'.tl)),
+              ],
+              onChanged: (value) {
+                if (value != null) settings.setLetteringMode(value);
+              },
+            ),
+          ),
           const Divider(),
           ListTile(title: Text('翻译服务'.tl)),
           for (var provider in settings.providers) _buildProvider(provider),
@@ -158,11 +196,32 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
   Widget _buildModels(bool supported) {
     String subtitle;
     Widget? trailing;
+    var downloadTotal = models.downloadTotal;
     if (models.isDownloading) {
       subtitle = '${'下载中'.tl} ${_megabytes(models.received)} / '
-          '${_megabytes(ModelStore.totalBytes)} MB';
+          '${_megabytes(downloadTotal)} MB';
       trailing = TextButton(
           onPressed: models.cancelDownload, child: Text('取消'.tl));
+    } else if (models.canUpgrade) {
+      subtitle = models.error != null
+          ? '${'下载失败'.tl}: ${models.error}'
+          : '有新的气泡检测模型, 找字更准, 约 @n MB'
+              .tlParams({'n': _megabytes(downloadTotal)});
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            onPressed: () => showConfirmDialog(
+                context, '删除文字识别模型'.tl, '删除后需要重新下载才能翻译'.tl, models.remove),
+            child: Text('删除'.tl),
+          ),
+          const SizedBox(width: 4),
+          FilledButton.tonal(
+            onPressed: supported ? models.download : null,
+            child: Text('更新'.tl),
+          ),
+        ],
+      );
     } else if (models.isInstalled) {
       subtitle = '已安装, 占用 @n MB'
           .tlParams({'n': _megabytes(models.installedBytes)});
@@ -175,7 +234,7 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
       subtitle = models.error != null
           ? '${'下载失败'.tl}: ${models.error}'
           : '未安装, 约 @n MB'
-              .tlParams({'n': _megabytes(ModelStore.totalBytes)});
+              .tlParams({'n': _megabytes(downloadTotal)});
       trailing = FilledButton.tonal(
         onPressed: supported ? models.download : null,
         child: Text('下载'.tl),
@@ -194,7 +253,9 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: LinearProgressIndicator(
-              value: (models.received / ModelStore.totalBytes).clamp(0.0, 1.0),
+              value: downloadTotal > 0
+                  ? (models.received / downloadTotal).clamp(0.0, 1.0)
+                  : null,
             ),
           ),
       ],
@@ -329,6 +390,7 @@ class _ProviderEditPage extends StatefulWidget {
 
 class _ProviderEditPageState extends State<_ProviderEditPage> {
   late var kind = widget.provider.kind;
+  late var thinking = widget.provider.thinking;
   late final name = TextEditingController(text: widget.provider.name);
   late final url = TextEditingController(text: widget.provider.url);
   late final key = TextEditingController(text: widget.provider.key);
@@ -351,6 +413,7 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
         url: url.text.trim(),
         key: key.text.trim(),
         model: model.text.trim(),
+        thinking: thinking,
       );
 
   String get urlHint => switch (kind) {
@@ -375,11 +438,15 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
   }
 
   Future<void> _test() => _run(() async {
+        TokenUsage? usage;
         var result = await Translator(current,
-                systemPrompt: TranslationSettings.instance.prompt)
+                systemPrompt: TranslationSettings.instance.prompt,
+                onUsage: (value) => usage = value)
             .translate(const ['Hello, how are you?'],
                 TranslationSettings.instance.target);
-        showToast(message: '${'测试成功'.tl}: ${result.first}');
+        showToast(
+            message: '${'测试成功'.tl}: ${result.first}'
+                '${usage == null ? '' : '\n${tokenUsageText(usage!)}'}');
       });
 
   Future<void> _pickModel() => _run(() async {
@@ -460,6 +527,8 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
             const SizedBox(height: 12),
             TextField(
               controller: url,
+              // Whether reasoning can be set depends on the address.
+              onChanged: (_) => setState(() {}),
               keyboardType: TextInputType.url,
               autocorrect: false,
               decoration: InputDecoration(
@@ -499,6 +568,34 @@ class _ProviderEditPageState extends State<_ProviderEditPage> {
                 ),
               ),
             ),
+            if (current.canSetThinking) ...[
+              const SizedBox(height: 12),
+              InputDecorator(
+                decoration: InputDecoration(
+                  labelText: '思考'.tl,
+                  helperText: '思考按输出计费, 往往比译文长几倍。译文不理想时可以试试"低"。'.tl,
+                  helperMaxLines: 3,
+                  border: const OutlineInputBorder(),
+                ),
+                child: DropdownButton<ThinkingMode>(
+                  value: thinking,
+                  isDense: true,
+                  isExpanded: true,
+                  underline: const SizedBox(),
+                  items: [
+                    for (var (mode, label) in [
+                      (ThinkingMode.off, '关（省钱、快）'),
+                      (ThinkingMode.low, '低'),
+                      (ThinkingMode.standard, '跟服务商默认'),
+                    ])
+                      DropdownMenuItem(value: mode, child: Text(label.tl)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => thinking = value);
+                  },
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 8),
           Text(

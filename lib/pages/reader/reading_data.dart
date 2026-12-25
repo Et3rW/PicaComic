@@ -76,7 +76,7 @@ abstract class ReadingData {
       var service = PageTranslationService.instance;
       return StreamImageProvider(
           () => service.wrap(loadImage(ep, page, url), pageKey),
-          service.keyFor(pageKey));
+          service.renderKeyFor(pageKey));
     }
     if (downloaded && checkEpDownloaded(ep)){
       return FileImageProvider(downloadId, hasEp ? ep : 0, page);
