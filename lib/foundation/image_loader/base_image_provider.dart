@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:pica_comic/foundation/cache_manager.dart';
 import 'package:pica_comic/foundation/image_manager.dart';
+import 'package:pica_comic/network/eh_network/unexpected_page.dart';
 
 abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     extends ImageProvider<T> {
@@ -59,7 +60,8 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
           if(e.toString().contains("Maximum image loading limit reached")) {
             rethrow;
           }
-          if (e.toString().contains("Your IP address")) {
+          if (e.toString().contains("Your IP address") ||
+              UnexpectedEhPage.isLimitError(e.toString())) {
             rethrow;
           }
           if (e is BadRequestException) {
