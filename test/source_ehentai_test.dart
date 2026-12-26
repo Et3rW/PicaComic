@@ -80,6 +80,129 @@ void main() {
       expect(res.error, isTrue);
       expect(res.errorMessage, contains('temporarily banned'));
     });
+
+    group('unexpected list pages and IP bans', () {
+      const banNotice =
+          'This IP address has been temporarily banned due to an excessive '
+          'request rate. This probably means you are using automated '
+          'mirroring/harvesting software or share the IP address with someone '
+          'who does. The ban expires in 6 hours and 48 minutes';
+
+      setUp(() {
+        final delay = EhNetwork.galleryRetryDelay;
+        EhNetwork.galleryRetryDelay = Duration.zero;
+        addTearDown(() => EhNetwork.galleryRetryDelay = delay);
+        LogManager.clear();
+      });
+
+      String loggedList() => LogManager.logs
+          .where((log) => log.title == 'Eh list page')
+          .map((log) => log.content)
+          .join();
+
+      test('240-char "This IP address..." ban notice is preserved without retry',
+          () async {
+        var requests = 0;
+        http.on('f_search=banned', (_) {
+          requests++;
+          return FakeResponse(banNotice);
+        });
+        final res = await EhNetwork().search('banned');
+        expect(res.error, isTrue);
+        expect(res.errorMessage, contains('当前 IP 已被临时封禁'));
+        expect(res.errorMessage, contains('6 hours and 48 minutes'));
+        expect(requests, 1);
+      });
+
+      test('legitimate empty search and favorites pages are not errors',
+          () async {
+        http.text(
+          'e-hentai.org/?empty',
+          '<html><body><div class="ido"><div id="searchbox"></div>'
+              '<div class="searchtext">'
+              '<p>No unfiltered results in this page range. temporarily banned</p>'
+              '</div></div></body></html>',
+        );
+        final searchRes =
+            await EhNetwork().getGalleries('https://e-hentai.org/?empty');
+        expect(searchRes.error, isFalse);
+        expect(searchRes.data.galleries, isEmpty);
+
+        http.text(
+          'e-hentai.org/favorites.php?empty',
+          '<html><body><div class="ido"><div class="fp"><div>0</div>'
+              '<div></div><div>Favorites 0</div></div></div></body></html>',
+        );
+        final favRes = await EhNetwork().getGalleries(
+            'https://e-hentai.org/favorites.php?empty',
+            favoritePage: true);
+        expect(favRes.error, isFalse);
+        expect(favRes.data.galleries, isEmpty);
+      });
+
+      test('a non-ban unexpected list page retries once without leaking body',
+          () async {
+        var requests = 0;
+        http.on('e-hentai.org/?flaky', (_) {
+          requests++;
+          return FakeResponse(requests == 1
+              ? '<html><head><title>Odd</title></head><body>private</body></html>'
+              : fixture('eh/list_compact.html'));
+        });
+        final res =
+            await EhNetwork().getGalleries('https://e-hentai.org/?flaky');
+        expect(res.error, isFalse);
+        expect(res.data.galleries, hasLength(3));
+        expect(requests, 2);
+        expect(loggedList(), contains('title: Odd'));
+        expect(loggedList(), isNot(contains('private')));
+      });
+
+      test('a list page that stays unexpected gives a readable error',
+          () async {
+        var requests = 0;
+        http.on('e-hentai.org/?badlist', (_) {
+          requests++;
+          return FakeResponse('<html><body><p>Something else</p></body></html>');
+        });
+        final res =
+            await EhNetwork().getGalleries('https://e-hentai.org/?badlist');
+        expect(res.error, isTrue);
+        expect(res.errorMessage, contains('网站返回的不是列表页面'));
+        expect(requests, 2);
+      });
+
+      test('an HTML-wrapped limit page on getGalleries fails without retry',
+          () async {
+        var requests = 0;
+        http.on('e-hentai.org/?htmllimit', (_) {
+          requests++;
+          return FakeResponse(
+              '<html><body>You have exceeded your viewing limits.</body></html>');
+        });
+        final res =
+            await EhNetwork().getGalleries('https://e-hentai.org/?htmllimit');
+        expect(res.error, isTrue);
+        expect(res.errorMessage, contains('请求过于频繁或已达网站限制'));
+        expect(res.errorMessage, isNot(contains('IP 已被临时封禁')));
+        expect(requests, 1);
+      });
+
+      test('a plain-text rate limit is distinct from an IP ban', () async {
+        var requests = 0;
+        http.on('e-hentai.org/?toomany', (_) {
+          requests++;
+          return FakeResponse('Too many requests.');
+        });
+        final res =
+            await EhNetwork().getGalleries('https://e-hentai.org/?toomany');
+        expect(res.error, isTrue);
+        expect(res.errorMessage, contains('请求过于频繁或已达网站限制'));
+        expect(res.errorMessage, contains('Too many requests.'));
+        expect(res.errorMessage, isNot(contains('IP 已被临时封禁')));
+        expect(requests, 1);
+      });
+    });
   });
 
   group('gallery page', () {
@@ -225,8 +348,58 @@ void main() {
 
       test('a limit or a ban is not asked again', () async {
         answer(['<html><body>You have exceeded your viewing limits.</body></html>']);
-        expect((await EhNetwork().getGalleryInfo(link)).error, isTrue);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.error, isTrue);
+        expect(res.errorMessage, contains('请求过于频繁或已达网站限制'));
+        expect(res.errorMessage, isNot(contains('IP 已被临时封禁')));
         expect(requests, 1);
+      });
+
+      test('240-char "This IP address..." ban notice on gallery is preserved',
+          () async {
+        const banNotice =
+            'This IP address has been temporarily banned due to an excessive '
+            'request rate. This probably means you are using automated '
+            'mirroring/harvesting software or share the IP address with someone '
+            'who does. The ban expires in 6 hours and 48 minutes';
+        answer([banNotice]);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.error, isTrue);
+        expect(res.errorMessage, contains('当前 IP 已被临时封禁'));
+        expect(res.errorMessage, contains('6 hours and 48 minutes'));
+        expect(requests, 1);
+      });
+
+      test('ban response on reader links is not cached', () async {
+        const banNotice =
+            'This IP address has been temporarily banned due to an excessive '
+            'request rate. This probably means you are using automated '
+            'mirroring/harvesting software or share the IP address with someone '
+            'who does. The ban expires in 6 hours and 48 minutes';
+        answer([banNotice, fixture('eh/gallery.html')]);
+        final first = await EhNetwork().getReaderLink(link, 1);
+        expect(first.error, isTrue);
+        expect(first.errorMessage, contains('当前 IP 已被临时封禁'));
+        expect(first.errorMessage, contains('6 hours and 48 minutes'));
+        final second = await EhNetwork().getReaderLink(link, 1);
+        expect(second.data, 'https://e-hentai.org/s/c301571671/4331550-1');
+        expect(requests, 2);
+      });
+
+      test('a very short response does not throw RangeError', () async {
+        answer(['ok']);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.errorMessage, 'ok');
+      });
+
+      test('a real gallery mentioning "temporarily banned" is not rejected',
+          () async {
+        final html = fixture('eh/gallery.html')
+            .replaceAll('Sample Gallery', 'temporarily banned story');
+        answer([html]);
+        final res = await EhNetwork().getGalleryInfo(link);
+        expect(res.error, isFalse);
+        expect(res.data.title, 'temporarily banned story');
       });
     });
 

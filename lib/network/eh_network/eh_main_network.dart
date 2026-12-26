@@ -152,10 +152,14 @@ class EhNetwork {
       }
       
       await getCookies(true);
-      if ((data.data).substring(0, 4) == "Your") {
-        dio.delete(url);
-        return const Res(null,
-            errorMessage: "Your IP address has been temporarily banned");
+      final limited = UnexpectedEhPage.checkLimit(data.data);
+      if (limited != null) {
+        await dio.delete(url);
+        LogManager.addLog(
+            LogLevel.error, "Eh network", "$url\n${limited.summary}");
+        return Res(null,
+            errorMessage:
+                limited.formatError(UnexpectedEhPage.rateLimitErrorHint.tl));
       }
       if (isExpected != null && !isExpected(data.data)) {
         await dio.delete(url);
@@ -357,12 +361,25 @@ class EhNetwork {
     if (leaderboard) {
       t++;
     }
-    var res = await request(url, expiredTime: CacheExpiredTime.no);
-    if (res.error) {
-      return Res(null, errorMessage: res.errorMessage);
-    }
     try {
-      var document = parse(res.data);
+      late dom.Document document;
+      for (var retried = false;; retried = true) {
+        var res = await request(url, expiredTime: CacheExpiredTime.no);
+        if (res.error) {
+          return Res(null, errorMessage: res.errorMessage);
+        }
+        document = parse(res.data);
+        final unexpected = UnexpectedEhPage.checkList(document, res.data);
+        if (unexpected == null) break;
+        LogManager.addLog(LogLevel.error, "Eh list page",
+            "$url\n${unexpected.summary}\nretried: $retried");
+        if (retried || unexpected.isLimited) {
+          return Res(null,
+              errorMessage:
+                  unexpected.formatError(UnexpectedEhPage.listErrorHint.tl));
+        }
+        await Future.delayed(galleryRetryDelay);
+      }
       var galleries = <EhGalleryBrief>[];
 
       // compact mode
@@ -595,8 +612,8 @@ class EhNetwork {
             "$link\n${unexpected.summary}\nretried: $retried");
         if (retried || unexpected.isLimited) {
           return Res(null,
-              errorMessage: unexpected.message ??
-                  "网站返回的不是画廊页面，请稍后重试，或检查登录和网络".tl);
+              errorMessage:
+                  unexpected.formatError(UnexpectedEhPage.galleryErrorHint.tl));
         }
         await Future.delayed(galleryRetryDelay);
       }
@@ -821,8 +838,9 @@ class EhNetwork {
               "$url\n${unexpected.summary}");
         }
         return Res(null,
-            errorMessage: unexpected?.message ??
-                "网站返回的不是画廊页面，请稍后重试，或检查登录和网络".tl);
+            errorMessage:
+                unexpected?.formatError(UnexpectedEhPage.galleryErrorHint.tl) ??
+                    UnexpectedEhPage.galleryErrorHint.tl);
       }
       return Res(urls_);
     } catch (e, s) {
