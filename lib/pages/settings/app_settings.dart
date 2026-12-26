@@ -161,8 +161,6 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      var oldPath = appdata.settings[22];
-      appdata.settings[22] = newPath;
       // As chosen when submitted; the box cannot change meanwhile either.
       var move = transform;
       if (move) {
@@ -183,7 +181,6 @@ class _SetDownloadFolderDialogState extends State<SetDownloadFolderDialog> {
         appdata.updateSettings();
         StateController.findOrNull<DownloadPageLogic>()?.refresh();
       } else {
-        appdata.settings[22] = oldPath;
         showToast(message: res);
         // The old folder may have gone too, leaving the app folder in use.
         StateController.findOrNull<DownloadPageLogic>()?.refresh();

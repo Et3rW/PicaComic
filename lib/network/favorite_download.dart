@@ -32,6 +32,21 @@ class FavoriteDownloading extends DownloadingItem{
 
   late DownloadingItem downloadLogic;
 
+  /// Counts up on every start and pause, so a stopped run ends quietly.
+  int _run = 0;
+
+  @override
+  void pause() {
+    _run++;
+    super.pause();
+  }
+
+  @override
+  void stop() {
+    _run++;
+    super.stop();
+  }
+
   @override
   void start() async{
     // onStart puts the real task in its place and starts it; after an
@@ -41,6 +56,7 @@ class FavoriteDownloading extends DownloadingItem{
 
   @override
   Future<void> onStart() async{
+    final run = ++_run;
     try {
       switch(comic.type.key){
         case 0: {
@@ -115,8 +131,15 @@ class FavoriteDownloading extends DownloadingItem{
       }
     }
     catch(e, s) {
+      if (run != _run) return;
       Log.error("Download", "$e$s");
       onError?.call();
+      return;
+    }
+    // Paused, cancelled or moved back in the queue while the information was
+    // loading: the task at the front is another one now.
+    if (run != _run ||
+        !identical(DownloadManager().downloading.firstOrNull, this)) {
       return;
     }
     pause();

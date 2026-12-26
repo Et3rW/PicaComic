@@ -94,11 +94,17 @@ class DownloadManager with _DownloadDb implements Listenable {
   /// kept and the app directory is used until the next start.
   String? unavailablePath;
 
+  /// The folder [updatePath] is trying to open. The setting is changed only
+  /// once that worked: anything may save the settings meanwhile.
+  String? _tryingPath;
+
+  String get _chosenPath => _tryingPath ?? appdata.settings[22];
+
   ///获取下载目录
   Future<void> _getPath() async {
     unavailablePath = null;
     final defaultPath = _defaultPath;
-    final chosen = appdata.settings[22];
+    final chosen = _chosenPath;
     if (chosen == "") {
       path = await defaultPath();
     } else if (_readable(chosen)) {
@@ -150,7 +156,8 @@ class DownloadManager with _DownloadDb implements Listenable {
 
   ///更换下载目录
   ///
-  /// The caller has already stored [newPath] in the settings.
+  /// Stores [newPath] in the settings when it returns "ok", and leaves them
+  /// alone otherwise.
   Future<String> updatePath(String newPath, {bool transform = true}) async {
     await _finishing;
     // A task may have started after the settings page checked the queue.
@@ -260,6 +267,7 @@ class DownloadManager with _DownloadDb implements Listenable {
     }
 
     _close();
+    _tryingPath = newPath;
     try {
       await init();
     } catch (e) {
@@ -268,6 +276,8 @@ class DownloadManager with _DownloadDb implements Listenable {
       takeBack?.call();
       await _reopen(source, wasUnavailable);
       return e.toString();
+    } finally {
+      _tryingPath = null;
     }
     // init falls back to the app folder when the chosen one cannot be read,
     // which may have happened since the check above.
@@ -279,6 +289,7 @@ class DownloadManager with _DownloadDb implements Listenable {
     }
     // Remembered before the old folder is emptied: if the app is closed
     // meanwhile, it opens the new folder, which is complete.
+    appdata.settings[22] = newPath;
     await appdata.updateSettings(false);
     // Never the folder now in use.
     // The move is done: what cannot be removed stays, and is only logged.
@@ -332,7 +343,12 @@ class DownloadManager with _DownloadDb implements Listenable {
   void _close() {
     _runInit = false;
     if (isDownloading && downloading.isNotEmpty) {
-      downloading.first.pause();
+      try {
+        downloading.first.pause();
+      } catch (e) {
+        // A task that has barely started must not keep the folder open.
+        Log.error("Download", "Failed to pause: $e");
+      }
     }
     isDownloading = false;
     downloading.clear();
@@ -522,15 +538,16 @@ class DownloadManager with _DownloadDb implements Listenable {
     }
   }
 
-  void dispose() {
-    _runInit = false;
-    downloading.forEach((e) => e.stop());
-    downloading.clear();
-    _downloadedFileName.clear();
-    _DownloadDb._cache.clear();
-    _db?.dispose();
-    _db = null;
+  /// Lets go of the download folder, so that something else can replace what
+  /// is in it. Nothing is deleted: the tasks are paused, and [init] reads
+  /// them again.
+  Future<void> close() async {
+    await _finishing;
+    _close();
   }
+
+  @visibleForTesting
+  void dispose() => _close();
 
   ///初始化下载管理器
   Future<void> init() async {
@@ -557,7 +574,7 @@ class DownloadManager with _DownloadDb implements Listenable {
       var fallback = await _defaultPath();
       if (_samePath(Directory(path!), Directory(fallback))) rethrow;
       Log.error("IO", "Failed to open the download folder $path: $e");
-      var chosen = appdata.settings[22];
+      var chosen = _chosenPath;
       _close();
       _runInit = true;
       unavailablePath = chosen == "" ? null : chosen;

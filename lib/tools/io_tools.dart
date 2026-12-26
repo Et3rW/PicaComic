@@ -1071,7 +1071,9 @@ Future<bool> importData([
     SingleInstanceCookieJar.instance?.dispose();
   }
   if (importDownloads) {
-    DownloadManager().dispose();
+    // Paused, not cancelled: the import may fail or be skipped, and the queue
+    // then goes on with the pages it has.
+    await DownloadManager().close();
   }
 
   late _StageImportResult result;
