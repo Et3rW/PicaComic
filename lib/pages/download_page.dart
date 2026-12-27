@@ -6,6 +6,7 @@ import 'package:pica_comic/base.dart';
 import 'package:pica_comic/comic_source/comic_source.dart';
 import 'package:pica_comic/foundation/history.dart';
 import 'package:pica_comic/foundation/log.dart';
+import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/network/app_dio.dart';
 import 'package:pica_comic/network/base_comic.dart';
 import 'package:pica_comic/network/custom_download_model.dart';
@@ -18,6 +19,7 @@ import 'package:pica_comic/network/nhentai_network/nhentai_main_network.dart';
 import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/pages/picacg/comic_page.dart';
 import 'package:pica_comic/pages/reader/comic_reading_page.dart';
+import 'package:pica_comic/pages/reader/reading_data_source.dart';
 import 'package:pica_comic/pages/settings/settings_page.dart';
 import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/io_tools.dart';
@@ -584,6 +586,17 @@ class DownloadPage extends StatelessWidget {
                   comic.read();
                 },
               ),
+              if (PageTranslationService.isSupported &&
+                  comic is! R34DownloadedVideo)
+                DesktopMenuEntry(
+                  text: "后台翻译".tl,
+                  onClick: () {
+                    Future.delayed(const Duration(milliseconds: 200), () {
+                      confirmAndEnqueueDownloads(
+                          App.globalContext ?? context, [comic]);
+                    });
+                  },
+                ),
               DesktopMenuEntry(
                 text: "删除".tl,
                 onClick: () {
@@ -920,6 +933,30 @@ class DownloadPage extends StatelessWidget {
                             App.globalContext!, logic),
                       ),
                     ),
+                    if (PageTranslationService.isSupported)
+                      PopupMenuItem(
+                        child: Text("后台翻译".tl),
+                        onTap: () => Future.delayed(
+                          const Duration(milliseconds: 200),
+                          () async {
+                            var items = [
+                              for (int i = 0; i < logic.selected.length; i++)
+                                if (logic.selected[i]) logic.comics[i],
+                            ];
+                            if (items.isEmpty) {
+                              showToast(message: "请选择漫画".tl);
+                              return;
+                            }
+                            var ok = await confirmAndEnqueueDownloads(
+                                App.globalContext ?? context, items);
+                            if (ok) {
+                              logic.selecting = false;
+                              logic.resetSelected(logic.comics.length);
+                              logic.update();
+                            }
+                          },
+                        ),
+                      ),
                   ]);
             },
           ),
@@ -1153,6 +1190,9 @@ class _DownloadedComicInfoViewState extends State<DownloadedComicInfoView> {
   @override
   Widget build(BuildContext context) {
     getInfo();
+    // Three buttons side by side have to fit a narrow phone.
+    final buttonStyle = FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8));
     return Padding(
       padding: const EdgeInsets.only(left: 16, right: 16),
       child: Column(
@@ -1226,17 +1266,35 @@ class _DownloadedComicInfoViewState extends State<DownloadedComicInfoView> {
                 children: [
                   Expanded(
                     child: FilledButton(
+                        style: buttonStyle,
                         onPressed: () {
                           App.globalBack();
                           _toComicInfoPage(widget.item);
                         },
                         child: Text("查看详情".tl)),
                   ),
+                  if (PageTranslationService.isSupported &&
+                      widget.item is! R34DownloadedVideo) ...[
+                    const SizedBox(
+                      width: 8,
+                    ),
+                    Expanded(
+                      child: FilledButton.tonal(
+                          style: buttonStyle,
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            confirmAndEnqueueDownloads(
+                                App.globalContext ?? context, [widget.item]);
+                          },
+                          child: Text("后台翻译".tl)),
+                    ),
+                  ],
                   const SizedBox(
-                    width: 16,
+                    width: 8,
                   ),
                   Expanded(
                     child: FilledButton(
+                        style: buttonStyle,
                         onPressed: () => read(),
                         child: Text(widget.item is R34DownloadedVideo
                             ? "播放".tl

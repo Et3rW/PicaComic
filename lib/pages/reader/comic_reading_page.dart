@@ -600,9 +600,8 @@ class ComicReadingPage extends StatelessWidget {
   void toggleTranslation(ComicReadingPageLogic logic) {
     if (logic.translateAll) {
       logic.translateAll = false;
+      logic.translationTask?.inReader = false;
       TranslationTasks.instance.cancelComic(readingData.translationComicKey);
-      PageTranslationService.instance
-          .stopTask("${readingData.translationComicKey}@");
       PageTranslationService.instance
           .stopRedo("${readingData.translationComicKey}@");
       logic.translationTask = null;
@@ -676,7 +675,8 @@ class ComicReadingPage extends StatelessWidget {
     var service = PageTranslationService.instance;
     var usesModel = service.settings.activeProvider?.kind.usesModel ?? false;
     var chapterPrefix = "${data.translationComicKey}@$ep@";
-    var task = TranslationTasks.instance.start(
+    TranslationTask? task;
+    task = TranslationTasks.instance.start(
       comicKey: data.translationComicKey,
       ep: ep,
       title: data.title,
@@ -685,7 +685,10 @@ class ComicReadingPage extends StatelessWidget {
       parallel: usesModel ? 24 : 2,
       onStop: () => service.stopTask(chapterPrefix),
       translatePage: (page) => service.translateInBackground(
-          data.loadImage(ep, page, urls[page]), data.translationKey(ep, page)),
+        data.loadImage(ep, page, urls[page]),
+        data.translationKey(ep, page),
+        preferred: () => task?.inReader ?? false,
+      ),
       restart: restart,
       onFinished: _tellTranslationResult,
     );

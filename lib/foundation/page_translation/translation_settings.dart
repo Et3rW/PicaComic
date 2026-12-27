@@ -66,6 +66,7 @@ class TranslationSettings extends ChangeNotifier {
   var _targetCode = 'zh';
   var _orientation = TranslationOrientation.followOriginal;
   var _letteringMode = TranslationLetteringMode.erase;
+  var _parallelComics = 2;
   var _providers = <TranslatorProvider>[];
   String? _activeId;
   var _prompt = '';
@@ -75,6 +76,9 @@ class TranslationSettings extends ChangeNotifier {
   TranslationOrientation get orientation => _orientation;
 
   TranslationLetteringMode get letteringMode => _letteringMode;
+
+  /// Number of comics translated concurrently by the whole-comic queue (1–3).
+  int get parallelComics => _parallelComics;
 
   List<TranslatorProvider> get providers => List.unmodifiable(_providers);
 
@@ -113,6 +117,9 @@ class TranslationSettings extends ChangeNotifier {
       _targetCode = TargetLanguage.of(json['target'] as String?).code;
       _orientation = TranslationOrientation.fromToken(json['orientation']);
       _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
+      if (json['parallelComics'] is int) {
+        _parallelComics = (json['parallelComics'] as int).clamp(1, 3);
+      }
       _providers = [
         if (json['providers'] is List)
           for (var item in json['providers'] as List)
@@ -133,6 +140,7 @@ class TranslationSettings extends ChangeNotifier {
         'target': _targetCode,
         'orientation': _orientation.token,
         'lettering': _letteringMode.token,
+        'parallelComics': _parallelComics,
         'providers': [
           for (var provider in _providers)
             (keys ? provider : provider.copyWith(key: '')).toJson(),
@@ -239,6 +247,9 @@ class TranslationSettings extends ChangeNotifier {
       if (json['lettering'] is String) {
         _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
       }
+      if (json['parallelComics'] is int) {
+        _parallelComics = (json['parallelComics'] as int).clamp(1, 3);
+      }
       if (json['prompt'] is String) {
         var rawPrompt = json['prompt'] as String;
         _prompt = _isBuiltInPrompt(rawPrompt) ? '' : rawPrompt.trim();
@@ -327,6 +338,13 @@ class TranslationSettings extends ChangeNotifier {
   void setLetteringMode(TranslationLetteringMode value) {
     if (_letteringMode == value) return;
     _letteringMode = value;
+    _save();
+  }
+
+  void setParallelComics(int value) {
+    var clamped = value.clamp(1, 3);
+    if (_parallelComics == clamped) return;
+    _parallelComics = clamped;
     _save();
   }
 

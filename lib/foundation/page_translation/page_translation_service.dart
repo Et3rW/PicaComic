@@ -222,6 +222,15 @@ class PageTranslationService extends ChangeNotifier {
   /// persisted OCR and translation results per target language.
   String keyFor(String pageKey) => _keyFor(pageKey, settings.target.code);
 
+  /// Whether [pageKey] already has a stored translation for the current target
+  /// language and is not awaiting [redo].
+  bool hasStored(String pageKey) {
+    var key = keyFor(pageKey);
+    return !_redo.contains(key) &&
+        !_redoFailed.contains(key) &&
+        store.get(key) != null;
+  }
+
   static String _keyFor(String pageKey, String targetCode) =>
       'pageTranslation@1@$targetCode@$pageKey';
 

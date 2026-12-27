@@ -9,7 +9,9 @@ import 'package:pica_comic/components/components.dart';
 import "package:pica_comic/foundation/app.dart";
 import "package:pica_comic/foundation/local_favorites.dart";
 import "package:pica_comic/foundation/log.dart";
+import "package:pica_comic/foundation/page_translation/page_translation_service.dart";
 import "package:pica_comic/network/download.dart";
+import "package:pica_comic/pages/reader/reading_data_source.dart";
 import "package:pica_comic/tools/translations.dart";
 
 import "../../network/net_fav_to_local.dart";
@@ -213,6 +215,24 @@ class FavoritesPage extends StatelessWidget with _LocalFavoritesManager {
               );
             },
           ),
+          if (PageTranslationService.isSupported)
+            PopupMenuItem(
+              child: Text("后台翻译".tl),
+              onTap: () {
+                final comics = List<FavoriteItem>.from(controller.selectedComics);
+                Future.delayed(
+                  const Duration(milliseconds: 200),
+                  () async {
+                    var ok = await confirmAndEnqueueFavorites(
+                        App.globalContext!, comics);
+                    if (ok) {
+                      controller.selectedComics.clear();
+                      controller.update();
+                    }
+                  },
+                );
+              },
+            ),
         ]);
   }
 

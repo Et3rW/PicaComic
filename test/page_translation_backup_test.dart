@@ -360,6 +360,21 @@ void main() {
     legacy.importJson({'target': 'ja'});
     expect(legacy.orientation, TranslationOrientation.followOriginal);
     expect(legacy.letteringMode, TranslationLetteringMode.erase);
+    expect(legacy.parallelComics, 2);
+
+    // parallelComics persists, clamps to 1..3, and survives backup/import.
+    settings.setParallelComics(9);
+    expect(settings.parallelComics, 3);
+    settings.setParallelComics(0);
+    expect(settings.parallelComics, 1);
+    settings.setParallelComics(3);
+    var dir2 = Directory('${root.path}/parallel_prefs');
+    TranslationBackup.write(dir2, settings: settings, store: store);
+    var restored2 = otherSettings();
+    var store3 = TranslationStore('${root.path}/c.db');
+    addTearDown(store3.close);
+    TranslationBackup.read(dir2, settings: restored2, store: store3);
+    expect(restored2.parallelComics, 3);
   });
 
   group('name glossary, tombstones, limits, and backup merge', () {

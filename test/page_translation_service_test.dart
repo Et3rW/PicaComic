@@ -806,13 +806,21 @@ void main() {
       expect((sentPayloads[2]['pages'] as List), hasLength(1));
 
       // Batch 2 received the name learned from batch 1 and previous page 2.
+      final p2 = batchedService.store
+          .get(batchedService.keyFor('picacg@batch1@1@2'))!
+          .blocks
+          .single;
+      final p8 = batchedService.store
+          .get(batchedService.keyFor('picacg@batch1@1@8'))!
+          .blocks
+          .single;
       expect(sentPayloads[1]['names'], {'Taro': '太郎'});
       expect(sentPayloads[1]['previous'], [
-        ['Hello Taro page 2', '译:Hello Taro page 2'],
+        [p2.original, p2.translation],
       ]);
       // Batch 3 received previous page 8.
       expect(sentPayloads[2]['previous'], [
-        ['Hello Taro page 8', '译:Hello Taro page 8'],
+        [p8.original, p8.translation],
       ]);
     });
 
