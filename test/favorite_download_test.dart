@@ -18,6 +18,7 @@ void main() {
   final http = useFakeHttp();
   late Directory root;
   late Completer<void> answer;
+  var before = 0;
 
   setUpAll(() {
     AppTranslation.translations = {};
@@ -33,6 +34,7 @@ void main() {
     DownloadManager.defaultPathOverride = () async => folder;
     appdata = Appdata();
     answer = Completer();
+    before = http.urls.length;
     // Only the first comic answers; the others keep loading.
     http.on('photos-index-page-1-aid', (request) async {
       if (!request.uri.path.endsWith('-1.html')) await Completer().future;
@@ -55,22 +57,34 @@ void main() {
       type: FavoriteType.htManga,
       tags: const []);
 
-  Future<void> settle() => Future.delayed(const Duration(milliseconds: 100));
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 1000 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(done(), isTrue);
+  }
+
+  /// Lets the first favorite ask for its comic.
+  Future<void> asked() => until(() => http.urls
+      .skip(before)
+      .any((url) => url.endsWith('photos-index-page-1-aid-1.html')));
+
+  /// Lets the favorites do whatever they do with the answer.
+  Future<void> settle() => Future.delayed(const Duration(milliseconds: 300));
 
   test('the real task takes the place of the favorite', () async {
     final dm = DownloadManager();
     dm.addFavoriteDownload(favorite('1'));
     dm.addFavoriteDownload(favorite('2'));
     answer.complete();
-    await settle();
-    expect(dm.downloading.first, isNot(isA<FavoriteDownloading>()));
+    await until(() => dm.downloading.first is! FavoriteDownloading);
     expect([for (final task in dm.downloading) task.id], ['Ht1', 'Ht2']);
   });
 
   test('paused while loading, it stays paused', () async {
     final dm = DownloadManager();
     dm.addFavoriteDownload(favorite('1'));
-    await settle();
+    await asked();
     dm.pause();
     answer.complete();
     await settle();
@@ -83,7 +97,7 @@ void main() {
     dm.addFavoriteDownload(favorite('1'));
     dm.addFavoriteDownload(favorite('2'));
     dm.addFavoriteDownload(favorite('3'));
-    await settle();
+    await asked();
     dm.moveToFirst(dm.downloading.last);
     answer.complete();
     await settle();
@@ -96,7 +110,7 @@ void main() {
     final dm = DownloadManager();
     dm.addFavoriteDownload(favorite('1'));
     dm.addFavoriteDownload(favorite('2'));
-    await settle();
+    await asked();
     dm.cancel('Ht1');
     answer.complete();
     await settle();
