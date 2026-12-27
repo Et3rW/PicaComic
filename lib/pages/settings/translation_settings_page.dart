@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/foundation/page_translation/comic_translation_queue.dart';
 import 'package:pica_comic/foundation/page_translation/model_store.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_settings.dart';
@@ -56,6 +57,7 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
     settings.addListener(_changed);
     models.addListener(_changed);
     TranslationTasks.instance.addListener(_changed);
+    ComicTranslationQueue.instance.addListener(_changed);
   }
 
   @override
@@ -63,6 +65,7 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
     settings.removeListener(_changed);
     models.removeListener(_changed);
     TranslationTasks.instance.removeListener(_changed);
+    ComicTranslationQueue.instance.removeListener(_changed);
     super.dispose();
   }
 
@@ -95,10 +98,12 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
           ListTile(
             leading: const Icon(Icons.pending_actions),
             title: Text('翻译任务'.tl),
-            subtitle: Text(TranslationTasks.instance.runningCount == 0
-                ? '没有进行中的任务'.tl
-                : '@n 章正在后台翻译'.tlParams(
-                    {'n': '${TranslationTasks.instance.runningCount}'})),
+            subtitle: Text(TranslationTasks.instance.runningCount > 0
+                ? '@n 章正在后台翻译'.tlParams(
+                    {'n': '${TranslationTasks.instance.runningCount}'})
+                : ComicTranslationQueue.instance.isPaused
+                    ? '整本翻译已暂停'.tl
+                    : '没有进行中的任务'.tl),
             trailing: const Icon(Icons.arrow_right),
             onTap: () => App.globalTo(() => const TranslationTasksPage()),
           ),
@@ -156,6 +161,24 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
               },
             ),
           ),
+          ListTile(
+            leading: const Icon(Icons.library_books_outlined),
+            title: Text('同时翻译几本'.tl),
+            trailing: DropdownButton<int>(
+              value: settings.parallelComics,
+              underline: const SizedBox(),
+              items: [
+                for (var n in const [1, 2, 3])
+                  DropdownMenuItem(
+                    value: n,
+                    child: Text('@n 本'.tlParams({'n': '$n'})),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value != null) settings.setParallelComics(value);
+              },
+            ),
+          ),
           const Divider(),
           ListTile(title: Text('翻译服务'.tl)),
           for (var provider in settings.providers) _buildProvider(provider),
@@ -170,7 +193,9 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
             title: Text('翻译提示词'.tl),
             subtitle: Text(settings.customPrompt.isEmpty
                 ? '使用内置提示词'.tl
-                : '已自定义'.tl),
+                : settings.promptSupportsPages
+                    ? '已自定义'.tl
+                    : '已自定义, 不支持人名对照表; 恢复内置提示词后可用'.tl),
             trailing: const Icon(Icons.arrow_right),
             onTap: _editPrompt,
           ),

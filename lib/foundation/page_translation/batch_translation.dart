@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'translation_requests.dart';
+
 /// Translates every page of a chapter in the background, a few at a time,
 /// starting from the page being read.
 ///
@@ -11,7 +13,10 @@ class BatchTranslation extends ChangeNotifier {
     required this.translatePage,
     this.parallel = 2,
     this.stopAfterFailures = 3,
+    this.stopAfterRefused = 10,
     this.stopsAt,
+    this.isRefused,
+    this.onStop,
   });
 
   /// Pages in the order they are translated.
@@ -22,19 +27,31 @@ class BatchTranslation extends ChangeNotifier {
   /// Pages worked on at the same time.
   final int parallel;
 
-  /// Consecutive failures after which the rest is given up: a wrong key or
-  /// an exhausted quota would fail every page the same way.
+  /// Consecutive non-refused failures after which the rest is given up.
   final int stopAfterFailures;
+
+  /// Consecutive content-refused failures after which the rest is given up.
+  final int stopAfterRefused;
 
   /// Whether a page's error gives up the rest at once, such as a key the
   /// service turned down.
   final bool Function(String error)? stopsAt;
 
+  /// Whether a page's error is a content refusal, counted separately from
+  /// other errors so one refused batch does not stop the whole chapter.
+  final bool Function(String error)? isRefused;
+
+  /// Called once per run when the batch stops early or is cancelled, so queued
+  /// requests for this chapter can be dropped without spending tokens.
+  final void Function()? onStop;
+
   final _succeeded = <int>{};
   final _failedPages = <int>{};
   var _failuresInARow = 0;
+  var _refusedInARow = 0;
   var _cancelled = false;
   var _running = false;
+  var _stoppedNotified = false;
   String? _stopReason;
 
   /// Pages done or failed so far.
@@ -87,6 +104,8 @@ class BatchTranslation extends ChangeNotifier {
     _running = true;
     _failedPages.clear();
     _failuresInARow = 0;
+    _refusedInARow = 0;
+    _stoppedNotified = false;
     _stopReason = null;
     notifyListeners();
     var todo = [
@@ -100,6 +119,9 @@ class BatchTranslation extends ChangeNotifier {
         String? error;
         try {
           error = await translatePage(page);
+        } on TranslationCancelled {
+          // Dropped because the batch stopped or was cancelled: leave untried.
+          return;
         } catch (e) {
           error = '$e';
         }
@@ -107,13 +129,24 @@ class BatchTranslation extends ChangeNotifier {
         if (error == null) {
           _succeeded.add(page);
           _failuresInARow = 0;
+          _refusedInARow = 0;
         } else {
           _failedPages.add(page);
           var fatal = stopsAt?.call(error) ?? false;
-          if (++_failuresInARow >= stopAfterFailures || fatal) {
+          var refused = !fatal && (isRefused?.call(error) ?? false);
+          var shouldStop = fatal;
+          if (refused) {
+            _failuresInARow = 0;
+            shouldStop = ++_refusedInARow >= stopAfterRefused;
+          } else if (!fatal) {
+            _refusedInARow = 0;
+            shouldStop = ++_failuresInARow >= stopAfterFailures;
+          }
+          if (shouldStop) {
             // A rejected key, say, is the reason to give even when another
             // page failed for something else right after.
             if (_stopReason == null || fatal) _stopReason = error;
+            _notifyStop();
           }
         }
         notifyListeners();
@@ -127,9 +160,17 @@ class BatchTranslation extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _notifyStop() {
+    if (_stoppedNotified) return;
+    _stoppedNotified = true;
+    onStop?.call();
+  }
+
   /// Stops starting new pages. Pages already being translated still finish
   /// and are kept.
   void cancel() {
+    if (_cancelled) return;
     _cancelled = true;
+    if (_running) _notifyStop();
   }
 }

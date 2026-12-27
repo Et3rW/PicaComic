@@ -66,6 +66,7 @@ class TranslationSettings extends ChangeNotifier {
   var _targetCode = 'zh';
   var _orientation = TranslationOrientation.followOriginal;
   var _letteringMode = TranslationLetteringMode.erase;
+  var _parallelComics = 2;
   var _providers = <TranslatorProvider>[];
   String? _activeId;
   var _prompt = '';
@@ -76,6 +77,9 @@ class TranslationSettings extends ChangeNotifier {
 
   TranslationLetteringMode get letteringMode => _letteringMode;
 
+  /// Number of comics translated concurrently by the whole-comic queue (1–3).
+  int get parallelComics => _parallelComics;
+
   List<TranslatorProvider> get providers => List.unmodifiable(_providers);
 
   /// The service in use: the chosen one, or the first if that was removed.
@@ -83,11 +87,27 @@ class TranslationSettings extends ChangeNotifier {
       _providers.where((p) => p.id == _activeId).firstOrNull ??
       _providers.firstOrNull;
 
+  /// Whether [value] is blank or matches the current or legacy built-in prompt.
+  static bool _isBuiltInPrompt(String value) {
+    var trimmed = value.trim();
+    return trimmed.isEmpty ||
+        trimmed == builtInTranslationPrompt.trim() ||
+        trimmed == legacyBuiltInTranslationPrompt.trim();
+  }
+
   /// The user's own system message, or '' when the built-in one is used.
-  String get customPrompt => _prompt;
+  String get customPrompt => _isBuiltInPrompt(_prompt) ? '' : _prompt;
 
   /// The system message sent to models.
-  String get prompt => _prompt.trim().isEmpty ? builtInTranslationPrompt : _prompt;
+  String get prompt =>
+      _isBuiltInPrompt(_prompt) ? builtInTranslationPrompt : _prompt;
+
+  /// Whether the active prompt speaks the multi-page `pages`/`names` format.
+  bool get promptSupportsPages => Translator.promptSupportsPages(prompt);
+
+  /// Whether the active service and prompt can use the character name glossary.
+  bool get canUseNames =>
+      (activeProvider?.kind.usesModel ?? false) && promptSupportsPages;
 
   void _load() {
     try {
@@ -97,13 +117,17 @@ class TranslationSettings extends ChangeNotifier {
       _targetCode = TargetLanguage.of(json['target'] as String?).code;
       _orientation = TranslationOrientation.fromToken(json['orientation']);
       _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
+      if (json['parallelComics'] is int) {
+        _parallelComics = (json['parallelComics'] as int).clamp(1, 3);
+      }
       _providers = [
         if (json['providers'] is List)
           for (var item in json['providers'] as List)
             if (TranslatorProvider.fromJson(item) case var provider?) provider,
       ];
       _activeId = json['active'] as String?;
-      _prompt = json['prompt'] is String ? json['prompt'] as String : '';
+      var rawPrompt = json['prompt'] is String ? json['prompt'] as String : '';
+      _prompt = _isBuiltInPrompt(rawPrompt) ? '' : rawPrompt.trim();
       _dropKeylessCopies();
     } catch (_) {
       // A damaged file is treated as no settings.
@@ -116,6 +140,7 @@ class TranslationSettings extends ChangeNotifier {
         'target': _targetCode,
         'orientation': _orientation.token,
         'lettering': _letteringMode.token,
+        'parallelComics': _parallelComics,
         'providers': [
           for (var provider in _providers)
             (keys ? provider : provider.copyWith(key: '')).toJson(),
@@ -222,7 +247,13 @@ class TranslationSettings extends ChangeNotifier {
       if (json['lettering'] is String) {
         _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
       }
-      if (json['prompt'] is String) _prompt = json['prompt'] as String;
+      if (json['parallelComics'] is int) {
+        _parallelComics = (json['parallelComics'] as int).clamp(1, 3);
+      }
+      if (json['prompt'] is String) {
+        var rawPrompt = json['prompt'] as String;
+        _prompt = _isBuiltInPrompt(rawPrompt) ? '' : rawPrompt.trim();
+      }
       // The service in use here before this import: with none, the backup's
       // own choice stands, whatever order its services come in.
       var current = activeProvider;
@@ -310,10 +341,17 @@ class TranslationSettings extends ChangeNotifier {
     _save();
   }
 
+  void setParallelComics(int value) {
+    var clamped = value.clamp(1, 3);
+    if (_parallelComics == clamped) return;
+    _parallelComics = clamped;
+    _save();
+  }
+
   /// Stores [value] as the system message; blank or the built-in text goes
   /// back to following the built-in one.
   void setPrompt(String value) {
-    _prompt = value.trim() == builtInTranslationPrompt.trim() ? '' : value.trim();
+    _prompt = _isBuiltInPrompt(value) ? '' : value.trim();
     _save();
   }
 
