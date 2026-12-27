@@ -170,7 +170,9 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
             title: Text('翻译提示词'.tl),
             subtitle: Text(settings.customPrompt.isEmpty
                 ? '使用内置提示词'.tl
-                : '已自定义'.tl),
+                : settings.promptSupportsPages
+                    ? '已自定义'.tl
+                    : '已自定义, 不支持人名对照表; 恢复内置提示词后可用'.tl),
             trailing: const Icon(Icons.arrow_right),
             onTap: _editPrompt,
           ),

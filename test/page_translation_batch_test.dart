@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pica_comic/foundation/page_translation/batch_translation.dart';
+import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
+import 'package:pica_comic/foundation/page_translation/translation_requests.dart';
 
 void main() {
   test('pages go from the one being read to the end, then the ones before', () {
@@ -164,5 +166,57 @@ void main() {
     expect(batch.stopReason, isNull);
     expect(batch.hasFailures, isFalse);
     expect(batch.untriedPages, isEmpty);
+  });
+
+  test('refused pages stop only after 10 in a row, while other errors stop after 3',
+      () async {
+    var stopped = 0;
+    final batch = BatchTranslation(
+      pages: List.generate(15, (i) => i),
+      parallel: 1,
+      isRefused: PageTranslationService.isRefused,
+      onStop: () => stopped++,
+      translatePage: (page) async {
+        // Pages 0..3 refused (4 in a row): must NOT stop.
+        if (page < 4) return '${PageTranslationService.contentRefused}safety';
+        // Page 4 succeeds: resets streak.
+        if (page == 4) return null;
+        // Pages 5..14 refused (10 in a row): stops at page 14.
+        return '${PageTranslationService.contentRefused}safety';
+      },
+    );
+    await batch.run();
+    expect(batch.succeededPages, {4});
+    expect(batch.failedPages, hasLength(14));
+    expect(batch.stopReason, '${PageTranslationService.contentRefused}safety');
+    expect(PageTranslationService.shownReason(batch.stopReason), 'safety');
+    expect(stopped, 1);
+  });
+
+  test('TranslationCancelled leaves pages untried and triggers onStop once',
+      () async {
+    var stopped = 0;
+    final gate = Completer<void>();
+    final batch = BatchTranslation(
+      pages: const [0, 1, 2, 3],
+      parallel: 4,
+      stopsAt: PageTranslationService.isKeyRejected,
+      onStop: () {
+        stopped++;
+        if (!gate.isCompleted) gate.complete();
+      },
+      translatePage: (page) async {
+        if (page == 0) {
+          return '${PageTranslationService.keyRejected}HTTP 401';
+        }
+        await gate.future;
+        throw const TranslationCancelled();
+      },
+    );
+    await batch.run();
+    expect(stopped, 1);
+    expect(batch.failedPages, {0});
+    expect(batch.succeededPages, isEmpty);
+    expect(batch.untriedPages, [1, 2, 3]);
   });
 }

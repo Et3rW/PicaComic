@@ -24,6 +24,7 @@ import 'package:pica_comic/foundation/page_translation/batch_translation.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_settings.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
+import 'package:pica_comic/pages/settings/translation_names_page.dart';
 import 'package:pica_comic/pages/settings/translation_settings_page.dart';
 import 'package:pica_comic/pages/settings/translation_tasks_page.dart';
 import 'package:pica_comic/network/download.dart';
@@ -601,6 +602,8 @@ class ComicReadingPage extends StatelessWidget {
       logic.translateAll = false;
       TranslationTasks.instance.cancelComic(readingData.translationComicKey);
       PageTranslationService.instance
+          .stopTask("${readingData.translationComicKey}@");
+      PageTranslationService.instance
           .stopRedo("${readingData.translationComicKey}@");
       logic.translationTask = null;
       logic.update();
@@ -671,12 +674,16 @@ class ComicReadingPage extends StatelessWidget {
     var urls = List.of(logic.urls);
     var data = readingData;
     var service = PageTranslationService.instance;
+    var usesModel = service.settings.activeProvider?.kind.usesModel ?? false;
+    var chapterPrefix = "${data.translationComicKey}@$ep@";
     var task = TranslationTasks.instance.start(
       comicKey: data.translationComicKey,
       ep: ep,
       title: data.title,
       chapter: data.chapterName(ep),
       pages: BatchTranslation.orderFrom(urls.length, logic.index - 1),
+      parallel: usesModel ? 24 : 2,
+      onStop: () => service.stopTask(chapterPrefix),
       translatePage: (page) => service.translateInBackground(
           data.loadImage(ep, page, urls[page]), data.translationKey(ep, page)),
       restart: restart,
@@ -724,7 +731,7 @@ class ComicReadingPage extends StatelessWidget {
               child: Text(
                 PageTranslationService.isKeyRejected(status!.message)
                     ? "${"API key无效或为空, 请到翻译设置里检查".tl}: ${PageTranslationService.shownReason(status.message)}"
-                    : "${"这一页翻译失败".tl}: ${status.message ?? ""}",
+                    : "${"这一页翻译失败".tl}: ${PageTranslationService.shownReason(status.message) ?? ""}",
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
@@ -762,6 +769,17 @@ class ComicReadingPage extends StatelessWidget {
                 _retranslateChapter(logic);
               },
               child: Text("重新翻译整章".tl),
+            ),
+          if (service.settings.canUseNames)
+            SimpleDialogOption(
+              onPressed: () {
+                Navigator.of(context).pop();
+                App.globalTo(() => TranslationNamesPage(
+                      comicKey: readingData.translationComicKey,
+                      title: readingData.title,
+                    ));
+              },
+              child: Text("人名对照表".tl),
             ),
           SimpleDialogOption(
             onPressed: () {

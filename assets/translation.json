@@ -808,7 +808,16 @@
     "需要下载字体文件(10.1MB), 是否继续?": "需要下載字型文件(10.1MB), 是否繼續?",
     "更新漫画信息": "更新漫畫資訊",
     "此功能已不再受支持": "此功能已不再受支援",
-    "请勿反馈相关问题": "請勿回饋相關問題"
+    "请勿反馈相关问题": "請勿回饋相關問題",
+    "人名对照表": "人名對照表",
+    "添加人名": "新增人名",
+    "编辑人名": "編輯人名",
+    "原文": "原文",
+    "译名": "譯名",
+    "已修改": "已修改",
+    "改过之后, 重新翻译才会用上": "改過之後, 重新翻譯才會用上",
+    "翻译时会自动收集人名, 同一个名字之后都用同一个译名": "翻譯時會自動收集人名, 同一個名字之後都用同一個譯名",
+    "已自定义, 不支持人名对照表; 恢复内置提示词后可用": "已自訂, 不支援人名對照表; 恢復內建提示詞後可用"
   },
   "en_US": {
     "文件夹包含章节子目录，但所选漫画没有章节，结构不匹配": "This folder has chapter subfolders, but the selected comic has no chapters",
@@ -1622,6 +1631,15 @@
     "需要下载字体文件(10.1MB), 是否继续?": "Download missing fonts file (10.1MB), continue?",
     "更新漫画信息": "Update comic information",
     "此功能已不再受支持": "This feature is no longer supported",
-    "请勿反馈相关问题": "Please DO NOT report related issues"
+    "请勿反馈相关问题": "Please DO NOT report related issues",
+    "人名对照表": "Name glossary",
+    "添加人名": "Add name",
+    "编辑人名": "Edit name",
+    "原文": "Original",
+    "译名": "Translation",
+    "已修改": "Edited",
+    "改过之后, 重新翻译才会用上": "Changes take effect after retranslating",
+    "翻译时会自动收集人名, 同一个名字之后都用同一个译名": "Names are collected automatically during translation so the same name keeps one translation",
+    "已自定义, 不支持人名对照表; 恢复内置提示词后可用": "Customized, name glossary unavailable; restore the built-in prompt to enable"
   }
 }

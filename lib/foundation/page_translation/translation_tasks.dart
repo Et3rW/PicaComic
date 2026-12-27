@@ -110,7 +110,9 @@ class TranslationTasks extends ChangeNotifier {
     String? chapter,
     required List<int> pages,
     required Future<String?> Function(int page) translatePage,
+    int parallel = 2,
     bool restart = false,
+    void Function()? onStop,
     void Function(TranslationTask task)? onFinished,
   }) {
     var active = find(comicKey, ep);
@@ -137,7 +139,10 @@ class TranslationTasks extends ChangeNotifier {
       batch: BatchTranslation(
         pages: pages,
         translatePage: translatePage,
+        parallel: parallel,
         stopsAt: PageTranslationService.isKeyRejected,
+        isRefused: PageTranslationService.isRefused,
+        onStop: onStop,
       ),
       onFinished: onFinished,
     );

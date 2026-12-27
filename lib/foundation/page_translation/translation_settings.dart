@@ -83,11 +83,27 @@ class TranslationSettings extends ChangeNotifier {
       _providers.where((p) => p.id == _activeId).firstOrNull ??
       _providers.firstOrNull;
 
+  /// Whether [value] is blank or matches the current or legacy built-in prompt.
+  static bool _isBuiltInPrompt(String value) {
+    var trimmed = value.trim();
+    return trimmed.isEmpty ||
+        trimmed == builtInTranslationPrompt.trim() ||
+        trimmed == legacyBuiltInTranslationPrompt.trim();
+  }
+
   /// The user's own system message, or '' when the built-in one is used.
-  String get customPrompt => _prompt;
+  String get customPrompt => _isBuiltInPrompt(_prompt) ? '' : _prompt;
 
   /// The system message sent to models.
-  String get prompt => _prompt.trim().isEmpty ? builtInTranslationPrompt : _prompt;
+  String get prompt =>
+      _isBuiltInPrompt(_prompt) ? builtInTranslationPrompt : _prompt;
+
+  /// Whether the active prompt speaks the multi-page `pages`/`names` format.
+  bool get promptSupportsPages => Translator.promptSupportsPages(prompt);
+
+  /// Whether the active service and prompt can use the character name glossary.
+  bool get canUseNames =>
+      (activeProvider?.kind.usesModel ?? false) && promptSupportsPages;
 
   void _load() {
     try {
@@ -103,7 +119,8 @@ class TranslationSettings extends ChangeNotifier {
             if (TranslatorProvider.fromJson(item) case var provider?) provider,
       ];
       _activeId = json['active'] as String?;
-      _prompt = json['prompt'] is String ? json['prompt'] as String : '';
+      var rawPrompt = json['prompt'] is String ? json['prompt'] as String : '';
+      _prompt = _isBuiltInPrompt(rawPrompt) ? '' : rawPrompt.trim();
       _dropKeylessCopies();
     } catch (_) {
       // A damaged file is treated as no settings.
@@ -222,7 +239,10 @@ class TranslationSettings extends ChangeNotifier {
       if (json['lettering'] is String) {
         _letteringMode = TranslationLetteringMode.fromToken(json['lettering']);
       }
-      if (json['prompt'] is String) _prompt = json['prompt'] as String;
+      if (json['prompt'] is String) {
+        var rawPrompt = json['prompt'] as String;
+        _prompt = _isBuiltInPrompt(rawPrompt) ? '' : rawPrompt.trim();
+      }
       // The service in use here before this import: with none, the backup's
       // own choice stands, whatever order its services come in.
       var current = activeProvider;
@@ -313,7 +333,7 @@ class TranslationSettings extends ChangeNotifier {
   /// Stores [value] as the system message; blank or the built-in text goes
   /// back to following the built-in one.
   void setPrompt(String value) {
-    _prompt = value.trim() == builtInTranslationPrompt.trim() ? '' : value.trim();
+    _prompt = _isBuiltInPrompt(value) ? '' : value.trim();
     _save();
   }
 

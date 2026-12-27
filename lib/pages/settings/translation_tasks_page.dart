@@ -4,6 +4,7 @@ import 'package:pica_comic/foundation/app.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
 import 'package:pica_comic/foundation/page_translation/translator.dart';
+import 'package:pica_comic/pages/settings/translation_names_page.dart';
 import 'package:pica_comic/tools/translations.dart';
 
 /// Which tasks the page shows.
@@ -154,6 +155,10 @@ class _TaskTile extends StatelessWidget {
       state = '已完成'.tl;
     }
     return ListTile(
+      onTap: () => context.to(() => TranslationNamesPage(
+            comicKey: task.comicKey,
+            title: task.title,
+          )),
       title: Text(
         task.chapter == null ? task.title : '${task.title} · ${task.chapter}',
         maxLines: 2,

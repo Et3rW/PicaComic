@@ -12,10 +12,48 @@ import 'ocr_engine.dart';
 import 'ocr_types.dart';
 import 'ort.dart';
 import 'page_renderer.dart';
+import 'translation_requests.dart';
 import 'translation_settings.dart';
 import 'translation_store.dart';
 import 'translation_tasks.dart';
 import 'translator.dart';
+
+/// Parsed components of a reader `pageKey` (`<sourceKey>@<downloadId>@<ep>@<page>`).
+class PageRef {
+  const PageRef({
+    required this.comic,
+    required this.ep,
+    required this.page,
+  });
+
+  /// `<sourceKey>@<downloadId>`, matching `ReadingData.translationComicKey`.
+  final String comic;
+  final int ep;
+  final int page;
+
+  String pageKeyFor(int otherPage) => '$comic@$ep@$otherPage';
+
+  /// Parses `<sourceKey>@<downloadId>@<ep>@<page>` from the right so `@`
+  /// inside `downloadId` is preserved. Returns null for keys that do not match
+  /// this shape (such as standalone test keys).
+  static PageRef? tryParse(String pageKey) {
+    var lastAt = pageKey.lastIndexOf('@');
+    if (lastAt <= 0 || lastAt == pageKey.length - 1) return null;
+    var page = int.tryParse(pageKey.substring(lastAt + 1));
+    if (page == null || page < 0) return null;
+
+    var secondLastAt = pageKey.lastIndexOf('@', lastAt - 1);
+    if (secondLastAt <= 0) return null;
+    var ep = int.tryParse(pageKey.substring(secondLastAt + 1, lastAt));
+    if (ep == null || ep < 0) return null;
+
+    var comic = pageKey.substring(0, secondLastAt);
+    var firstAt = comic.indexOf('@');
+    if (firstAt <= 0 || firstAt == comic.length - 1) return null;
+
+    return PageRef(comic: comic, ep: ep, page: page);
+  }
+}
 
 /// What happened to a page that was asked to be translated.
 enum PageTranslationState {
@@ -95,7 +133,21 @@ class PageTranslationService extends ChangeNotifier {
     required this.models,
     required this.store,
     this.readText = _readWithWorker,
-  });
+    Future<void> Function(Duration)? wait,
+    DateTime Function()? now,
+  }) {
+    _requests = TranslationRequests(
+      send: _sendBatch,
+      canBatch: () => settings.activeProvider?.kind.usesModel ?? false,
+      prepareContext: _prepareContext,
+      onNames: _onNames,
+      wait: wait ?? _defaultWait,
+      now: now ?? DateTime.now,
+    );
+  }
+
+  static Future<void> _defaultWait(Duration delay) =>
+      Future<void>.delayed(delay);
 
   static PageTranslationService? _instance;
 
@@ -132,6 +184,14 @@ class PageTranslationService extends ChangeNotifier {
   final _statuses = <String, PageTranslationStatus>{};
   final _running = <String, Future<Uint8List>>{};
   final _translating = <String, Future<StoredPage>>{};
+  final _hurried = <String>{};
+
+  late final TranslationRequests _requests;
+
+  /// Monotonic counter bumped on each [stopTask], paired with stopped prefixes
+  /// so an old task's cancellation never touches a restarted task.
+  var _stopEpoch = 0;
+  final _stoppedAt = <String, int>{};
 
   static bool? _supported;
 
@@ -160,8 +220,10 @@ class PageTranslationService extends ChangeNotifier {
 
   /// Key of a page's saved translation in [store]. Never change: it indexes
   /// persisted OCR and translation results per target language.
-  String keyFor(String pageKey) =>
-      'pageTranslation@1@${settings.target.code}@$pageKey';
+  String keyFor(String pageKey) => _keyFor(pageKey, settings.target.code);
+
+  static String _keyFor(String pageKey, String targetCode) =>
+      'pageTranslation@1@$targetCode@$pageKey';
 
   /// Key of the rendered PNG in [CacheManager] and the reader's image cache.
   /// Includes [renderVersion] and rendering settings so old or differently
@@ -176,8 +238,9 @@ class PageTranslationService extends ChangeNotifier {
     String pageKey, {
     required TranslationLetteringMode mode,
     required TranslationOrientation orientation,
+    String? targetCode,
   }) =>
-      'pageTranslationRender@$renderVersion@${mode.token}@${orientation.token}@${settings.target.code}@$pageKey';
+      'pageTranslationRender@$renderVersion@${mode.token}@${orientation.token}@${targetCode ?? settings.target.code}@$pageKey';
 
   PageTranslationStatus? statusOf(String pageKey) => _statuses[keyFor(pageKey)];
 
@@ -230,44 +293,368 @@ class PageTranslationService extends ChangeNotifier {
   /// translation stops at once.
   static const keyRejected = 'Key rejected: ';
 
+  /// Starts the failure message of a page whose content was refused by the
+  /// service. Background batches tolerate more consecutive refusals than other
+  /// errors.
+  static const contentRefused = 'Refused: ';
+
   static String _messageOf(Object e) => e is TranslationException
-      ? e.failure == TranslationFailure.unauthorized
-          ? '$keyRejected${e.message}'
-          : e.message
+      ? switch (e.failure) {
+          TranslationFailure.unauthorized => '$keyRejected${e.message}',
+          TranslationFailure.refused => '$contentRefused${e.message}',
+          _ => e.message,
+        }
       : '$e';
 
   static bool isKeyRejected(String? message) =>
       message?.startsWith(keyRejected) ?? false;
 
-  /// [message] as shown to the user, without the marker above.
-  static String? shownReason(String? message) =>
-      isKeyRejected(message) ? message!.substring(keyRejected.length) : message;
+  static bool isRefused(String? message) =>
+      message?.startsWith(contentRefused) ?? false;
+
+  /// [message] as shown to the user, without any internal marker prefix.
+  static String? shownReason(String? message) {
+    if (message == null) return null;
+    if (message.startsWith(keyRejected)) {
+      return message.substring(keyRejected.length);
+    }
+    if (message.startsWith(contentRefused)) {
+      return message.substring(contentRefused.length);
+    }
+    return message;
+  }
+
+  /// Drops unsent background translation requests for pages whose keys start
+  /// with [prefix]. Pages already on the wire or awaited by the reader finish
+  /// normally.
+  void stopTask(String prefix) {
+    _stopEpoch++;
+    _stoppedAt[prefix] = _stopEpoch;
+    _requests.cancel((storeKey) => _matchesPrefix(storeKey, prefix));
+  }
+
+  bool _isStopped(String pageKey, int startedAt) {
+    for (var entry in _stoppedAt.entries) {
+      if (entry.value > startedAt && pageKey.startsWith(entry.key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static Future<Uint8List> _loadOriginal(
+      Stream<DownloadProgress> source) async {
+    DownloadProgress? last;
+    await for (var progress in source) {
+      if (progress.finished) last = progress;
+    }
+    if (last == null) {
+      throw StateError('The image did not finish loading');
+    }
+    return last.data ?? await last.getFile().readAsBytes();
+  }
 
   /// Loads a page from [source] and translates it without showing it, so it
-  /// is ready when the reader gets there. Returns null when the page is done
-  /// or has nothing to translate, otherwise why it failed.
+  /// is ready when the reader gets there. With [draw] false, only text is
+  /// stored and already-stored pages skip image loading altogether. Pages
+  /// whose [preferred] returns true take priority for the loading/OCR slots.
+  /// Returns null when the page is done or has nothing to translate, otherwise
+  /// why it failed. Throws [TranslationCancelled] if cancelled before sending.
   Future<String?> translateInBackground(
-      Stream<DownloadProgress> source, String pageKey) async {
+    Stream<DownloadProgress> source,
+    String pageKey, {
+    bool draw = true,
+    bool Function()? preferred,
+  }) async {
+    var startedAt = _stopEpoch;
+    var mode = settings.letteringMode;
+    var orientation = settings.orientation;
+    var target = settings.target;
+    var storeKey = _keyFor(pageKey, target.code);
+    var renderKey = _renderKey(
+      pageKey,
+      mode: mode,
+      orientation: orientation,
+      targetCode: target.code,
+    );
+
     // Started or retried on purpose: pages that failed to be redone get
     // another try.
-    if (_redoFailed.remove(keyFor(pageKey))) _redo.add(keyFor(pageKey));
-    // Already drawn for the current render settings: nothing to load or pay for.
-    if (!_redo.contains(keyFor(pageKey)) &&
-        await CacheManager().findCache(renderKeyFor(pageKey)) != null) {
+    if (_redoFailed.remove(storeKey)) _redo.add(storeKey);
+    var redo = _redo.contains(storeKey);
+    var round = _rounds[storeKey];
+
+    if (!redo) {
+      if (!draw) {
+        if (store.get(storeKey) != null) return null;
+      } else {
+        if (await CacheManager().findCache(renderKey) != null) return null;
+        var existing = store.get(storeKey);
+        if (existing != null) {
+          if (existing.blocks.isEmpty) {
+            _setStatus(storeKey,
+                const PageTranslationStatus(PageTranslationState.noText));
+            return null;
+          }
+          Uint8List original;
+          try {
+            original = await _loadOriginal(source);
+          } catch (e) {
+            return '$e';
+          }
+          if (_isStopped(pageKey, startedAt)) {
+            throw const TranslationCancelled();
+          }
+          await _drawing.run(() async {
+            var page = await decodePage(original);
+            try {
+              await _draw(original, page, existing, storeKey, renderKey,
+                  round: round,
+                  mode: mode,
+                  orientation: orientation,
+                  targetCode: target.code);
+            } finally {
+              page.dispose();
+            }
+          });
+          return null;
+        }
+      }
+    }
+
+    if (_isStopped(pageKey, startedAt)) throw const TranslationCancelled();
+
+    Uint8List? original;
+    var storedBefore = store.get(storeKey);
+    late StoredPage result;
+    String? failure;
+
+    while (true) {
+      var existingWork = _translating[storeKey];
+      if (existingWork != null) {
+        try {
+          result = await existingWork;
+          break;
+        } on TranslationCancelled {
+          if (_isStopped(pageKey, startedAt)) rethrow;
+          // The older task was cancelled (e.g. restart); start fresh.
+          continue;
+        } catch (e, s) {
+          Log.error('Page Translation', '$e\n$s');
+          var msg = _messageOf(e);
+          if (storedBefore == null) {
+            _setStatus(storeKey,
+                PageTranslationStatus(PageTranslationState.failed, msg));
+            return msg;
+          }
+          failure = msg;
+          result = storedBefore;
+          break;
+        }
+      }
+
+      _setStatus(
+          storeKey, const PageTranslationStatus(PageTranslationState.working));
+      var ref = PageRef.tryParse(pageKey);
+      var group =
+          ref == null ? storeKey : '${ref.comic}@${ref.ep}@${target.code}';
+
+      late final Future<StoredPage> started;
+      started = () async {
+        Future<List<String>>? submitted;
+        List<OcrBlock>? blocks;
+        var width = 0, height = 0;
+
+        _requests.begin(group);
+        try {
+          // A page the reader has got to does not wait behind the others.
+          await _reading.run(
+              preferred: () =>
+                  _hurried.contains(storeKey) || (preferred?.call() ?? false),
+              () async {
+            if (_isStopped(pageKey, startedAt) && !_hurried.contains(storeKey)) {
+              throw const TranslationCancelled();
+            }
+            var problem = this.problem;
+            if (problem != null) {
+              throw TranslationException(
+                TranslationFailure.other,
+                problem.name,
+                retryable: false,
+              );
+            }
+            original = await _loadOriginal(source);
+            if (_isStopped(pageKey, startedAt) && !_hurried.contains(storeKey)) {
+              throw const TranslationCancelled();
+            }
+            var page = await decodePage(original!);
+            try {
+              width = page.image.width;
+              height = page.image.height;
+              blocks = [
+                for (var block in await readText(page, models.paths))
+                  if (!alreadyIn(block.text, target)) block,
+              ];
+            } finally {
+              // Release decoded pixels immediately before waiting on the API.
+              page.dispose();
+            }
+          });
+
+          if (blocks!.isEmpty) {
+            var empty = StoredPage(width, height, const []);
+            store.put(storeKey, empty);
+            _redo.remove(storeKey);
+            return empty;
+          }
+
+          if (_isStopped(pageKey, startedAt) && !_hurried.contains(storeKey)) {
+            throw const TranslationCancelled();
+          }
+
+          var capturedBlocks = blocks!;
+          var capturedWidth = width;
+          var capturedHeight = height;
+          submitted = _requests.submit(
+            PageLines(
+              storeKey: storeKey,
+              pageKey: pageKey,
+              group: group,
+              page: ref?.page ?? 0,
+              lines: [for (var b in capturedBlocks) b.text],
+              urgent: _hurried.contains(storeKey),
+              target: target,
+              comic: ref?.comic,
+            ),
+            onResult: (translations) {
+              var built = _buildStoredPage(
+                capturedWidth,
+                capturedHeight,
+                capturedBlocks,
+                translations,
+              );
+              store.put(storeKey, built);
+              _redo.remove(storeKey);
+            },
+          );
+        } finally {
+          // End OCR tracking right after submit() so the last page joins the
+          // flushed batch and any error path still releases the batch.
+          _requests.end(group);
+        }
+
+        var translations = await submitted;
+        return store.get(storeKey) ??
+            _buildStoredPage(width, height, blocks!, translations);
+      }().catchError((Object e, StackTrace s) {
+        if (e is TranslationCancelled) {
+          if (_statuses[storeKey]?.state == PageTranslationState.working) {
+            _statuses.remove(storeKey);
+            notifyListeners();
+          }
+          Error.throwWithStackTrace(e, s);
+        }
+        if (_rounds[storeKey] == round && _redo.remove(storeKey)) {
+          _redoFailed.add(storeKey);
+        }
+        Error.throwWithStackTrace(e, s);
+      }).whenComplete(() {
+        if (identical(_translating[storeKey], started)) {
+          _translating.remove(storeKey);
+        }
+        _hurried.remove(storeKey);
+      });
+
+      _translating[storeKey] = started;
+      try {
+        result = await started;
+        break;
+      } on TranslationCancelled {
+        rethrow;
+      } catch (e, s) {
+        Log.error('Page Translation', '$e\n$s');
+        var msg = _messageOf(e);
+        if (storedBefore == null) {
+          _setStatus(
+              storeKey, PageTranslationStatus(PageTranslationState.failed, msg));
+          return msg;
+        }
+        failure = msg;
+        result = storedBefore;
+        break;
+      }
+    }
+
+    if (!draw) {
+      if (failure != null) {
+        _setStatus(storeKey,
+            PageTranslationStatus(PageTranslationState.failed, failure));
+        return failure;
+      }
+      _setStatus(
+        storeKey,
+        result.blocks.isEmpty
+            ? const PageTranslationStatus(PageTranslationState.noText)
+            : const PageTranslationStatus(PageTranslationState.done),
+      );
       return null;
     }
-    try {
-      await for (var _ in wrap(source, pageKey)) {}
-    } catch (e) {
-      // The image itself could not be loaded.
-      return '$e';
+
+    if (result.blocks.isEmpty) {
+      _setStatus(
+        storeKey,
+        failure != null
+            ? PageTranslationStatus(PageTranslationState.failed, failure)
+            : const PageTranslationStatus(PageTranslationState.noText),
+      );
+      return failure;
     }
-    var status = statusOf(pageKey);
-    return switch (status?.state) {
-      PageTranslationState.done || PageTranslationState.noText => null,
-      PageTranslationState.failed => status!.message ?? '',
-      _ => 'The image did not finish loading',
-    };
+
+    if (original == null) {
+      try {
+        original = await _loadOriginal(source);
+      } catch (e) {
+        return failure ?? '$e';
+      }
+    }
+
+    if (failure == null && _isStopped(pageKey, startedAt)) {
+      _setStatus(
+          storeKey, const PageTranslationStatus(PageTranslationState.done));
+      return null;
+    }
+
+    if (failure == null) {
+      // The reader may be drawing the same page, or have drawn it already.
+      var shown = _running[renderKey];
+      if (shown != null) {
+        try {
+          await shown;
+          return null;
+        } catch (_) {
+          // Drawn below instead.
+        }
+      }
+      if (_rounds[storeKey] == round &&
+          await CacheManager().findCache(renderKey) != null) {
+        return null;
+      }
+    }
+
+    await _drawing.run(() async {
+      var page = await decodePage(original!);
+      try {
+        await _draw(original!, page, result, storeKey, renderKey,
+            round: round,
+            mode: mode,
+            orientation: orientation,
+            targetCode: target.code,
+            failure: failure);
+      } finally {
+        page.dispose();
+      }
+    });
+    return failure;
   }
 
   /// The translated version of the page image [original], or [original]
@@ -275,9 +662,14 @@ class PageTranslationService extends ChangeNotifier {
   Future<Uint8List> translate(Uint8List original, String pageKey) {
     var mode = settings.letteringMode;
     var orientation = settings.orientation;
-    var targetCode = settings.target.code;
-    var storeKey = keyFor(pageKey);
-    var renderKey = _renderKey(pageKey, mode: mode, orientation: orientation);
+    var target = settings.target;
+    var storeKey = _keyFor(pageKey, target.code);
+    var renderKey = _renderKey(
+      pageKey,
+      mode: mode,
+      orientation: orientation,
+      targetCode: target.code,
+    );
     var running = _running[renderKey];
     if (running != null) return running;
     late final Future<Uint8List> started;
@@ -288,7 +680,7 @@ class PageTranslationService extends ChangeNotifier {
       renderKey,
       mode: mode,
       orientation: orientation,
-      targetCode: targetCode,
+      target: target,
     ).whenComplete(() {
       // [redo] may have made room for a newer one.
       if (identical(_running[renderKey], started)) _running.remove(renderKey);
@@ -303,7 +695,7 @@ class PageTranslationService extends ChangeNotifier {
     String renderKey, {
     required TranslationLetteringMode mode,
     required TranslationOrientation orientation,
-    required String targetCode,
+    required TargetLanguage target,
   }) async {
     var redo = _redo.contains(storeKey);
     var round = _rounds[storeKey];
@@ -328,55 +720,129 @@ class PageTranslationService extends ChangeNotifier {
               round: round,
               mode: mode,
               orientation: orientation,
-              targetCode: targetCode);
+              targetCode: target.code);
         } finally {
           page.dispose();
         }
       });
     }
 
-    var page = await decodePage(original);
-    try {
-      String? failure;
-      if (stored == null || redo) {
-        try {
-          // Shared by renders with different settings: one page is paid for
-          // once.
-          stored = await (_translating[storeKey] ??= () async {
-            try {
-              var result = await _recognizeAndTranslate(page, pageKey);
-              store.put(storeKey, result);
-              _redo.remove(storeKey);
-              return result;
-            } catch (_) {
-              // Do not pay again every time the page is shown, unless it was
-              // asked for once more meanwhile.
-              if (_rounds[storeKey] == round && _redo.remove(storeKey)) {
-                _redoFailed.add(storeKey);
-              }
-              rethrow;
-            } finally {
-              _translating.remove(storeKey);
+    String? failure;
+    if (stored == null || redo) {
+      while (true) {
+        var existingWork = _translating[storeKey];
+        if (existingWork != null) {
+          // Shared with background or another render variant: hurry it so the
+          // reader does not wait for batching, and never pay twice.
+          _hurried.add(storeKey);
+          _requests.hurry(storeKey);
+          try {
+            stored = await existingWork;
+            break;
+          } on TranslationCancelled {
+            // Cancelled before hurry reached it; run urgently on our own.
+            continue;
+          } catch (e, s) {
+            if (stored == null) rethrow;
+            Log.error('Page Translation', '$e\n$s');
+            failure = _messageOf(e);
+            break;
+          }
+        }
+
+        late final Future<StoredPage> started;
+        started = () async {
+          var page = await decodePage(original);
+          int width, height;
+          List<OcrBlock> blocks;
+          try {
+            var problem = this.problem;
+            if (problem != null) {
+              throw TranslationException(
+                TranslationFailure.other,
+                problem.name,
+                retryable: false,
+              );
             }
-          }());
+            width = page.image.width;
+            height = page.image.height;
+            blocks = [
+              for (var block in await readText(page, models.paths))
+                if (!alreadyIn(block.text, target)) block,
+            ];
+          } finally {
+            page.dispose();
+          }
+
+          if (blocks.isEmpty) {
+            var empty = StoredPage(width, height, const []);
+            store.put(storeKey, empty);
+            _redo.remove(storeKey);
+            return empty;
+          }
+
+          var ref = PageRef.tryParse(pageKey);
+          var group =
+              ref == null ? storeKey : '${ref.comic}@${ref.ep}@${target.code}';
+          var translations = await _requests.submit(
+            PageLines(
+              storeKey: storeKey,
+              pageKey: pageKey,
+              group: group,
+              page: ref?.page ?? 0,
+              lines: [for (var b in blocks) b.text],
+              urgent: true,
+              target: target,
+              comic: ref?.comic,
+            ),
+            onResult: (result) {
+              var built = _buildStoredPage(width, height, blocks, result);
+              store.put(storeKey, built);
+              _redo.remove(storeKey);
+            },
+          );
+          return store.get(storeKey) ??
+              _buildStoredPage(width, height, blocks, translations);
+        }().catchError((Object e, StackTrace s) {
+          if (_rounds[storeKey] == round && _redo.remove(storeKey)) {
+            _redoFailed.add(storeKey);
+          }
+          Error.throwWithStackTrace(e, s);
+        }).whenComplete(() {
+          if (identical(_translating[storeKey], started)) {
+            _translating.remove(storeKey);
+          }
+          _hurried.remove(storeKey);
+        });
+
+        _translating[storeKey] = started;
+        try {
+          stored = await started;
+          break;
         } catch (e, s) {
           if (stored == null) rethrow;
           // The translation it already had is better than none.
           Log.error('Page Translation', '$e\n$s');
           failure = _messageOf(e);
+          break;
         }
       }
-      var result = stored;
-      return await _drawing.run(() => _draw(
-          original, page, result, storeKey, renderKey,
-          round: round,
-          mode: mode,
-          orientation: orientation,
-          targetCode: targetCode,
-          failure: failure));
-    } finally {
-      page.dispose();
     }
+
+    var result = stored;
+    return await _drawing.run(() async {
+      var page = await decodePage(original);
+      try {
+        return await _draw(original, page, result, storeKey, renderKey,
+            round: round,
+            mode: mode,
+            orientation: orientation,
+            targetCode: target.code,
+            failure: failure);
+      } finally {
+        page.dispose();
+      }
+    });
   }
 
   /// Draws [stored] onto [page]. With a [failure] to redo the page, the
@@ -421,40 +887,93 @@ class PageTranslationService extends ChangeNotifier {
     return bytes;
   }
 
-  Future<StoredPage> _recognizeAndTranslate(
-      DecodedPage page, String pageKey) async {
-    var problem = this.problem;
-    if (problem != null) {
-      throw TranslationException(TranslationFailure.other, problem.name);
-    }
-    var width = page.image.width, height = page.image.height;
-    var target = settings.target;
-    var blocks = [
-      for (var block in await readText(page, models.paths))
-        if (!alreadyIn(block.text, target)) block,
-    ];
-    if (blocks.isEmpty) return StoredPage(width, height, const []);
+  static StoredPage _buildStoredPage(
+    int width,
+    int height,
+    List<OcrBlock> blocks,
+    List<String> translations,
+  ) =>
+      StoredPage(width, height, [
+        for (var i = 0; i < blocks.length; i++)
+          // A model may hand a line back unchanged; that needs no plate.
+          if (translations[i].isNotEmpty && translations[i] != blocks[i].text)
+            TranslatedBlock(
+              rect: blocks[i].rect,
+              lineRects: blocks[i].lineRects,
+              original: blocks[i].text,
+              translation: translations[i],
+              vertical: blocks[i].vertical,
+              background: blocks[i].background,
+              foreground: blocks[i].foreground,
+              bubble: blocks[i].bubble,
+            ),
+      ]);
 
-    var translations = await _requests.run(() =>
-        Translator(settings.activeProvider!,
-                systemPrompt: settings.prompt,
-                onUsage: (usage) => onUsage?.call(pageKey, usage))
-            .translate([for (var block in blocks) block.text], target));
-    return StoredPage(width, height, [
-      for (var i = 0; i < blocks.length; i++)
-        // A model may hand a line back unchanged; that needs no plate.
-        if (translations[i].isNotEmpty && translations[i] != blocks[i].text)
-          TranslatedBlock(
-            rect: blocks[i].rect,
-            lineRects: blocks[i].lineRects,
-            original: blocks[i].text,
-            translation: translations[i],
-            vertical: blocks[i].vertical,
-            background: blocks[i].background,
-            foreground: blocks[i].foreground,
-            bubble: blocks[i].bubble,
-          ),
-    ]);
+  Future<PagesAnswer> _sendBatch(
+    List<PageLines> batch,
+    Map<String, String> names,
+    List<(String, String)> previous,
+  ) {
+    var provider = settings.activeProvider;
+    if (provider == null || !provider.isUsable) {
+      throw TranslationException(
+        TranslationFailure.other,
+        TranslationProblem.noProvider.name,
+        retryable: false,
+      );
+    }
+    var usagePageKey = batch.first.pageKey;
+    return Translator(
+      provider,
+      systemPrompt: settings.prompt,
+      onUsage: (usage) => onUsage?.call(usagePageKey, usage),
+    ).translatePages(
+      [for (var job in batch) job.lines],
+      batch.first.target,
+      names: names,
+      previous: previous,
+    );
+  }
+
+  (Map<String, String>, List<(String, String)>) _prepareContext(
+      List<PageLines> batch) {
+    var first = batch.first;
+    if (first.comic == null) return (const {}, const []);
+    var provider = settings.activeProvider;
+    if (provider == null ||
+        !provider.kind.usesModel ||
+        !settings.promptSupportsPages) {
+      return (const {}, const []);
+    }
+    var allLines = [
+      for (var job in batch) ...job.lines,
+    ];
+    var names = TranslationStore.selectNames(
+      store.namesOf(first.comic!, first.target.code),
+      allLines,
+    );
+    var ref = PageRef.tryParse(first.pageKey);
+    var previous = const <(String, String)>[];
+    if (ref != null && ref.page > 0) {
+      var prevKey = _keyFor(ref.pageKeyFor(ref.page - 1), first.target.code);
+      previous = TranslationStore.previousFrom(store.get(prevKey));
+    }
+    return (names, previous);
+  }
+
+  void _onNames(List<PageLines> batch, Map<String, String> names) {
+    if (names.isEmpty) return;
+    var first = batch.first;
+    if (first.comic == null) return;
+    var allLines = [
+      for (var job in batch) ...job.lines,
+    ];
+    store.learnNames(
+      first.comic!,
+      first.target.code,
+      names,
+      sourceLines: allLines,
+    );
   }
 
   /// [stored]'s blocks in the coordinates of a [width] x [height] page, in
@@ -483,9 +1002,8 @@ class PageTranslationService extends ChangeNotifier {
     ];
   }
 
-  // At most two translation requests at a time, so flipping quickly through
-  // a chapter does not trip a service's rate limit.
-  final _requests = _Slots(2);
+  /// Background pages loading, decoding, and running OCR at the same time.
+  final _reading = _Slots(2);
 
   /// Pages drawn at the same time.
   final _drawing = _Slots(2);
@@ -528,12 +1046,14 @@ class PageTranslationService extends ChangeNotifier {
     notifyListeners();
   }
 
+  static bool _matchesPrefix(String storeKey, String prefix) =>
+      storeKey.split('@').skip(3).join('@').startsWith(prefix);
+
   /// Gives up [redo] for the pages whose keys start with [prefix] that were
   /// not done yet: they keep the translation they have.
   void stopRedo(String prefix) {
     // Whatever the target language was when they were asked for.
-    bool matches(String key) =>
-        key.split('@').skip(3).join('@').startsWith(prefix);
+    bool matches(String key) => _matchesPrefix(key, prefix);
     _redo.removeWhere(matches);
     _redoFailed.removeWhere(matches);
   }
@@ -549,26 +1069,40 @@ class PageTranslationService extends ChangeNotifier {
   }
 }
 
-/// Lets at most [count] jobs run at a time, first come first served.
+/// Lets at most [count] jobs run at a time, prioritizing waiters whose
+/// [preferred] callback returns true.
 class _Slots {
   _Slots(this.count);
 
   final int count;
   var _active = 0;
-  final _waiting = <Completer<void>>[];
+  final _waiting = <(Completer<void>, bool Function()?)>[];
 
-  Future<T> run<T>(Future<T> Function() job) async {
-    while (_active >= count) {
+  Future<T> run<T>(
+    Future<T> Function() job, {
+    bool Function()? preferred,
+  }) async {
+    if (_active >= count) {
       var turn = Completer<void>();
-      _waiting.add(turn);
+      _waiting.add((turn, preferred));
       await turn.future;
+    } else {
+      _active++;
     }
-    _active++;
     try {
       return await job();
     } finally {
-      _active--;
-      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+      _release();
     }
+  }
+
+  void _release() {
+    if (_waiting.isEmpty) {
+      _active--;
+      return;
+    }
+    var index = _waiting.indexWhere((entry) => entry.$2?.call() == true);
+    var next = _waiting.removeAt(index >= 0 ? index : 0);
+    next.$1.complete();
   }
 }
