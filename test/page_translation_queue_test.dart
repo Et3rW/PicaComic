@@ -669,4 +669,52 @@ void main() {
     expect(queue.jobs.single.status, ComicTranslationStatus.done);
     expect(queue.jobs.single.completedChapters, 2);
   });
+
+  test('pausing right after the reader restarted a chapter stops that too',
+      () async {
+    final gate = Completer<void>();
+    final entered = Completer<void>();
+    final slow = PageTranslationService(
+      settings: settings,
+      models: models,
+      store: store,
+      readText: (_, __) async {
+        if (!entered.isCompleted) entered.complete();
+        await gate.future;
+        return [block('Hello')];
+      },
+      wait: (_) async {},
+    );
+    final queue = ComicTranslationQueue(
+      file: () => queueFile,
+      tasks: () => tasks,
+      service: () => slow,
+      openSource: (_) async => _FakeComicSource(
+        comicKey: 'picacg@ghost',
+        title: 'Ghost',
+        chapterPages: const {1: 1},
+        imageBytes: samplePage,
+      ),
+    );
+    addTearDown(queue.dispose);
+    queue.enqueue([reqOf('ghost')]);
+    await entered.future;
+
+    // The old task is still finishing its page when the queue is paused.
+    final restarted = tasks.start(
+      comicKey: 'picacg@ghost',
+      ep: 1,
+      title: 'Ghost',
+      pages: const [0, 1, 2],
+      restart: true,
+      translatePage: (_) async {
+        await gate.future;
+        return null;
+      },
+    );
+    queue.pauseAll();
+    expect(restarted.batch.isCancelled, isTrue);
+    expect(tasks.tasks, isEmpty);
+    gate.complete();
+  });
 }

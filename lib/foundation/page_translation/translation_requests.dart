@@ -193,6 +193,7 @@ class TranslationRequests {
       for (var entry in entries) {
         if (entry.job.storeKey == storeKey) {
           entry.urgent = true;
+          entry.cancelled = false;
           found = true;
         }
       }
@@ -217,8 +218,9 @@ class TranslationRequests {
   }
 
   /// Drops unsent background pages matching [test] (including those waiting for
-  /// retry or cooldown) with [TranslationCancelled]. In-flight requests and
-  /// pages awaited by the foreground (urgent or hurried) are left alone.
+  /// retry or cooldown) with [TranslationCancelled]. A request on the wire is
+  /// left to finish, as it is paid for already, but is not sent again if it
+  /// fails. Pages awaited by the foreground (urgent or hurried) are left alone.
   void cancel(bool Function(String storeKey) test) {
     bool shouldDrop(_PageEntry entry) =>
         !entry.urgent && test(entry.job.storeKey);
@@ -232,23 +234,43 @@ class TranslationRequests {
       _pending.remove(group);
     }
 
+    for (var batch in _inFlight) {
+      for (var entry in batch.entries) {
+        if (shouldDrop(entry)) entry.cancelled = true;
+      }
+    }
+
+    for (var seq in _activeRefusedSequences) {
+      _dropMatching(seq.remaining, shouldDrop);
+    }
+
+    // The page that was to go on with its sequence once done.
+    var cutOff = <_RefusedSequence>{};
+    void dropped(_RequestBatch batch) {
+      if (batch.refusedSequence case var seq?) cutOff.add(seq);
+    }
+
     _readyQueue.removeWhere((batch) {
       _dropMatching(batch.entries, shouldDrop);
-      return batch.entries.isEmpty;
+      if (batch.entries.isEmpty) {
+        dropped(batch);
+        return true;
+      }
+      return false;
     });
 
     _retrySleeping.removeWhere((batch) {
       _dropMatching(batch.entries, shouldDrop);
       if (batch.entries.isEmpty) {
         _releaseComicLock(batch);
+        dropped(batch);
         return true;
       }
       return false;
     });
 
-    for (var seq in List.of(_activeRefusedSequences)) {
-      _dropMatching(seq.remaining, shouldDrop);
-    }
+    // Pages the reader waits for are left in the sequence: go on with them.
+    cutOff.forEach(_advanceRefusedSequence);
 
     _schedule();
   }
@@ -491,6 +513,11 @@ class TranslationRequests {
     if (failed.length < batch.entries.length) {
       // Partial mismatch: resend only the mismatched pages as one batch.
       _releaseComicLock(batch);
+      _dropMatching(failed, (entry) => entry.cancelled && !entry.urgent);
+      if (failed.isEmpty) {
+        _schedule();
+        return;
+      }
       _readyQueue.insert(
         0,
         _RequestBatch(
@@ -524,11 +551,23 @@ class TranslationRequests {
 
   // ------------------------------------------------------- error handling
 
+  /// Drops the pages of a failed [batch] that were cancelled while it was on
+  /// the wire. Returns whether none is left to send again.
+  bool _dropCancelled(_RequestBatch batch) {
+    _dropMatching(batch.entries, (entry) => entry.cancelled && !entry.urgent);
+    if (batch.entries.isNotEmpty) return false;
+    _releaseComicLock(batch);
+    if (batch.refusedSequence case var seq?) _advanceRefusedSequence(seq);
+    _schedule();
+    return true;
+  }
+
   void _handleException(
     _RequestBatch batch,
     TranslationException e,
     StackTrace s,
   ) {
+    if (_dropCancelled(batch)) return;
     switch (e.failure) {
       case TranslationFailure.badAnswer:
         _handleBadAnswer(batch, e, s);
@@ -561,6 +600,7 @@ class TranslationRequests {
     TranslationException e,
     StackTrace s,
   ) {
+    if (_dropCancelled(batch)) return;
     _releaseComicLock(batch);
     var n = batch.entries.length;
     if (n > 1) {
@@ -811,6 +851,9 @@ class _PageEntry {
   final void Function(List<String> translations)? onResult;
   final int charCount;
   bool urgent;
+
+  /// Cancelled while its request was on the wire: not to be sent again.
+  bool cancelled = false;
   final completer = Completer<List<String>>();
   bool done = false;
 

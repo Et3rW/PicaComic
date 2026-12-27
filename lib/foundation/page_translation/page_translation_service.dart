@@ -351,7 +351,13 @@ class PageTranslationService extends ChangeNotifier {
     return false;
   }
 
-  static Future<Uint8List> _loadOriginal(
+  static Future<Uint8List> _loadOriginal(Stream<DownloadProgress> source) async =>
+      _bytesOf(await _loadImage(source));
+
+  static Future<Uint8List> _bytesOf(DownloadProgress image) async =>
+      image.data ?? await image.getFile().readAsBytes();
+
+  static Future<DownloadProgress> _loadImage(
       Stream<DownloadProgress> source) async {
     DownloadProgress? last;
     await for (var progress in source) {
@@ -360,7 +366,7 @@ class PageTranslationService extends ChangeNotifier {
     if (last == null) {
       throw StateError('The image did not finish loading');
     }
-    return last.data ?? await last.getFile().readAsBytes();
+    return last;
   }
 
   /// Loads a page from [source] and translates it without showing it, so it
@@ -433,7 +439,9 @@ class PageTranslationService extends ChangeNotifier {
 
     if (_isStopped(pageKey, startedAt)) throw const TranslationCancelled();
 
-    Uint8List? original;
+    // Many pages wait for their translation at once, so the image is kept only
+    // for drawing, and as a file when there is one.
+    DownloadProgress? image;
     var storedBefore = store.get(storeKey);
     late StoredPage result;
     String? failure;
@@ -492,11 +500,12 @@ class PageTranslationService extends ChangeNotifier {
                 retryable: false,
               );
             }
-            original = await _loadOriginal(source);
+            var loaded = await _loadImage(source);
+            if (draw) image = loaded;
             if (_isStopped(pageKey, startedAt) && !_hurried.contains(storeKey)) {
               throw const TranslationCancelled();
             }
-            var page = await decodePage(original!);
+            var page = await decodePage(await _bytesOf(loaded));
             try {
               width = page.image.width;
               height = page.image.height;
@@ -619,14 +628,6 @@ class PageTranslationService extends ChangeNotifier {
       return failure;
     }
 
-    if (original == null) {
-      try {
-        original = await _loadOriginal(source);
-      } catch (e) {
-        return failure ?? '$e';
-      }
-    }
-
     if (failure == null && _isStopped(pageKey, startedAt)) {
       _setStatus(
           storeKey, const PageTranslationStatus(PageTranslationState.done));
@@ -651,9 +652,23 @@ class PageTranslationService extends ChangeNotifier {
     }
 
     await _drawing.run(() async {
-      var page = await decodePage(original!);
+      Uint8List original;
       try {
-        await _draw(original!, page, result, storeKey, renderKey,
+        original = await _bytesOf(image ?? await _loadImage(source));
+      } catch (e) {
+        // Cleared from the cache meanwhile, say. The text is kept, and the
+        // page is drawn when it is shown.
+        Log.warning('Page Translation', 'Not drawn ahead: $e');
+        _setStatus(
+            storeKey,
+            failure == null
+                ? const PageTranslationStatus(PageTranslationState.done)
+                : PageTranslationStatus(PageTranslationState.failed, failure));
+        return;
+      }
+      var page = await decodePage(original);
+      try {
+        await _draw(original, page, result, storeKey, renderKey,
             round: round,
             mode: mode,
             orientation: orientation,

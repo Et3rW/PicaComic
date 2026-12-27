@@ -429,8 +429,11 @@ class ComicTranslationQueue extends ChangeNotifier {
   void _cancelJobTask(ComicTranslationJob job) {
     var task = job._currentTask;
     job._currentTask = null;
-    if (task != null && task.queued) {
-      _tasks.cancel(task);
+    // The reader may have started the chapter again just now; nothing else
+    // would stop that task, as it counts as the queue's.
+    while (task != null) {
+      if (task.queued) _tasks.cancel(task);
+      task = task.replacedBy;
     }
   }
 

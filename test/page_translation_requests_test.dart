@@ -712,6 +712,100 @@ void main() {
     req.end(gPend);
   });
 
+  test('a cancelled batch that fails on the wire is not sent again', () async {
+    for (final failure in [
+      TranslationException(TranslationFailure.badAnswer, 'cut off'),
+      TranslationException(TranslationFailure.refused, 'no'),
+      TranslationException(TranslationFailure.rateLimited, 'slow', status: 429),
+      TranslationException(TranslationFailure.other, 'oops', status: 500),
+      null, // some pages do not match
+    ]) {
+      var sends = 0;
+      final onWire = Completer<void>();
+      final waits = <Duration>[];
+      final req = TranslationRequests(
+        send: (batch, _, __) async {
+          sends++;
+          await onWire.future;
+          if (failure != null) throw failure;
+          return PagesAnswer([
+            ['ok'],
+            for (var i = 1; i < batch.length; i++) null,
+          ]);
+        },
+        wait: (d) async => waits.add(d),
+      );
+      const group = 'src@c1@1@zh';
+      for (var i = 0; i < 3; i++) {
+        req.begin(group);
+      }
+      final results = [
+        for (var i = 0; i < 3; i++)
+          req.submit(makeJob(i)).then<Object>((v) => v, onError: (e) => e),
+      ];
+      for (var i = 0; i < 3; i++) {
+        req.end(group);
+      }
+      req.cancel((_) => true);
+      onWire.complete();
+      final got = await Future.wait(results);
+      expect(got.skip(failure == null ? 1 : 0),
+          everyElement(isA<TranslationCancelled>()));
+      if (failure == null) expect(got.first, ['ok']);
+      expect(sends, 1, reason: '$failure');
+      expect(waits, isEmpty, reason: '$failure');
+    }
+  });
+
+  test('a page the reader waits for survives cancelling a refused batch',
+      () async {
+    final cooldown = Completer<void>();
+    var refused = false, limited = false;
+    final sent = <List<int>>[];
+    final req = TranslationRequests(
+      send: (batch, _, __) async {
+        sent.add([for (var p in batch) p.page]);
+        if (!refused) {
+          refused = true;
+          throw TranslationException(TranslationFailure.refused, 'no');
+        }
+        if (!limited) {
+          limited = true;
+          throw TranslationException(TranslationFailure.rateLimited, 'slow',
+              status: 429);
+        }
+        return okAnswer(batch);
+      },
+      wait: (_) => cooldown.future,
+    );
+    const group = 'src@c1@1@zh';
+    for (var i = 0; i < 3; i++) {
+      req.begin(group);
+    }
+    final results = [
+      for (var i = 0; i < 3; i++)
+        req.submit(makeJob(i)).then<Object>((v) => v, onError: (e) => e),
+    ];
+    for (var i = 0; i < 3; i++) {
+      req.end(group);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    // Refused together, then the first page alone met the rate limit.
+    expect(sent, [
+      [0, 1, 2],
+      [0],
+    ]);
+    req.hurry(makeJob(2).storeKey);
+    req.cancel((_) => true);
+    cooldown.complete();
+    final got =
+        await Future.wait(results).timeout(const Duration(seconds: 5));
+    expect(got[0], isA<TranslationCancelled>());
+    expect(got[1], isA<TranslationCancelled>());
+    expect(got[2], ['T:L2']);
+    expect(sent.last, [2]);
+  });
+
   test('cancel does not cancel a hurried page waiting in cooldown', () async {
     final cooldown = Completer<void>();
     var first = true;
