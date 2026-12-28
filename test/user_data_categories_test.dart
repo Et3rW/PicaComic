@@ -16,6 +16,8 @@ import 'package:pica_comic/foundation/page_translation/translation_store.dart';
 import 'package:pica_comic/foundation/page_translation/translator.dart';
 import 'package:pica_comic/network/cookie_jar.dart';
 import 'package:pica_comic/network/download.dart';
+import 'package:pica_comic/network/htmanga_network/ht_download_model.dart';
+import 'package:pica_comic/network/htmanga_network/models.dart';
 import 'package:pica_comic/pages/settings/settings_page.dart';
 import 'package:pica_comic/tools/io_tools.dart';
 import 'package:pica_comic/tools/translations.dart';
@@ -243,6 +245,15 @@ Map<String, Uint8List> _readZipMap(String zipPath) {
   } finally {
     reader.close();
   }
+}
+
+/// Fails while unpacking, as when the disk is full.
+class _FailingZipBackend extends _PureDartZipBackend {
+  const _FailingZipBackend();
+
+  @override
+  void extractAll(String zipPath, String destinationDir) =>
+      throw const FileSystemException('No space left on device');
 }
 
 void _writeRawZip(String zipPath, Map<String, Object> entries) {
@@ -869,6 +880,82 @@ void main() {
       appdata.settings[46] = '999';
       expect(await importData(legacySyncPath), isTrue);
       expect(appdata.settings[27], '2');
+    });
+  });
+
+  group('Importing downloads', () {
+    // A half-downloaded comic, as the queue file and its folder hold it.
+    Future<File> seedUnfinishedDownload() async {
+      DownloadManager().dispose();
+      final task = DownloadingHtComic(
+          const HtComicInfo('1', 'https://example.com/c.jpg', 'Half', '', 3, {},
+              '', '', '', 0, []),
+          null,
+          null,
+          null,
+          'Ht1')
+        ..directory = 'Half'
+        ..index = 1
+        ..links = {
+          0: ['https://example.com/0.jpg', 'https://example.com/1.jpg'],
+        };
+      File('${downloadDir.path}/newDownload.json').writeAsStringSync(
+          jsonEncode({
+        'downloading': [task.toMap()],
+      }));
+      final page = File('${downloadDir.path}/Half/0.jpg')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3]);
+      await DownloadManager().init();
+      expect(DownloadManager().downloading.single.id, 'Ht1');
+      return page;
+    }
+
+    String archive(String name, String version) {
+      final path = '${archivesDir.path}/$name.picadata';
+      final settings = List<String>.from(baselineSettings)..[46] = version;
+      _writeRawZip(path, {
+        'appdata': jsonEncode({
+          'settings': settings,
+          'firstUse': ['1', '1', '1', '1', '1'],
+          'blockingKeywords': [],
+          'favoriteTags': [],
+        }),
+        'download/Other/0.jpg': Uint8List.fromList([9]),
+      });
+      return path;
+    }
+
+    test('one that is skipped keeps the unfinished downloads', () async {
+      final page = await seedUnfinishedDownload();
+      final path = archive('older', '5');
+      appdata.settings[46] = '10';
+      expect(await importData(path), isTrue);
+      await Future.delayed(const Duration(milliseconds: 200));
+      expect(page.existsSync(), isTrue);
+      expect(DownloadManager().downloading.single.id, 'Ht1');
+      expect(DownloadManager().downloading.single.index, 1);
+    });
+
+    test('one that fails keeps the unfinished downloads', () async {
+      final page = await seedUnfinishedDownload();
+      final path = archive('broken', '5');
+      userDataZipBackendOverride = const _FailingZipBackend();
+      addTearDown(
+          () => userDataZipBackendOverride = const _PureDartZipBackend());
+      expect(await importData(path, {UserDataCategory.downloads}), isFalse);
+      await Future.delayed(const Duration(milliseconds: 200));
+      expect(page.existsSync(), isTrue);
+      expect(DownloadManager().downloading.single.id, 'Ht1');
+    });
+
+    test('one that works still replaces the folder', () async {
+      final page = await seedUnfinishedDownload();
+      final path = archive('good', '5');
+      expect(await importData(path, {UserDataCategory.downloads}), isTrue);
+      expect(page.existsSync(), isFalse);
+      expect(File('${downloadDir.path}/Other/0.jpg').existsSync(), isTrue);
+      expect(DownloadManager().downloading, isEmpty);
     });
   });
 

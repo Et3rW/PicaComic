@@ -324,6 +324,37 @@ void main() {
     expect(DownloadManager().isExists('jm1'), isFalse);
   });
 
+  test('the setting changes only once the new folder is in use', () async {
+    Directory(appDir).createSync(recursive: true);
+    writeDownloadDb(appDir);
+    await DownloadManager().init();
+    final broken = Directory('${root.path}/broken')..createSync();
+    File('${broken.path}/download.db').writeAsStringSync('not a database');
+
+    // Whatever saves the settings meanwhile must not save the new path.
+    final failing =
+        DownloadManager().updatePath(broken.path, transform: false);
+    final seen = <String>{};
+    var done = false;
+    failing.whenComplete(() => done = true);
+    while (!done) {
+      seen.add(appdata.settings[22]);
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(await failing, isNot('ok'));
+    expect(seen, {''});
+    expect(appdata.settings[22], '');
+    expect(DownloadManager().path, appDir);
+    expect(DownloadManager().isExists('jm1'), isTrue);
+
+    final target = Directory('${root.path}/fresh')..createSync();
+    expect(await DownloadManager().updatePath(target.path), 'ok');
+    expect(appdata.settings[22], target.path);
+    expect(DownloadManager().path, target.path);
+    expect(File('${App.dataPath}/settings').readAsStringSync(),
+        contains(target.path));
+  });
+
   test('a queue waiting in the target is kept by a move', () async {
     await DownloadManager().init();
     final target = Directory('${root.path}/queued')..createSync();
