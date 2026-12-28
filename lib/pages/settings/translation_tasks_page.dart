@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';
+import 'package:pica_comic/foundation/page_translation/comic_translation_queue.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
 import 'package:pica_comic/foundation/page_translation/translator.dart';
+import 'package:pica_comic/pages/settings/translation_names_page.dart';
+import 'package:pica_comic/pages/settings/translation_settings_page.dart';
 import 'package:pica_comic/tools/translations.dart';
 
 /// Which tasks the page shows.
@@ -43,11 +46,15 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
   @override
   Widget build(BuildContext context) {
     var tasks = TranslationTasks.instance;
+    var queue = ComicTranslationQueue.instance;
     return ListenableBuilder(
-      listenable: tasks,
+      listenable: Listenable.merge([tasks, queue]),
       builder: (context, _) {
-        var list = tasks.tasks;
+        var list = tasks.standaloneTasks;
         var shown = list.where(filter.matches).toList();
+        var jobs = queue.jobs;
+        var hasFinished = list.any((task) => !task.isActive) ||
+            jobs.any((job) => job.isFinished);
         return Scaffold(
           appBar: Appbar(
             title: Text('翻译任务'.tl),
@@ -60,7 +67,7 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
                     onPressed: tasks.retryAllFailed,
                   ),
                 ),
-              if (list.any((task) => !task.isActive))
+              if (hasFinished)
                 Tooltip(
                   message: '清除已完成'.tl,
                   child: IconButton(
@@ -68,54 +75,235 @@ class _TranslationTasksPageState extends State<TranslationTasksPage> {
                     onPressed: () {
                       list.where((task) => !task.isActive).forEach(_stopRedo);
                       tasks.clearFinished();
+                      queue.clearFinished();
                     },
                   ),
                 ),
             ],
           ),
-          body: Column(
-            children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: Row(
+          body: jobs.isEmpty
+              ? Column(
                   children: [
-                    for (var f in _Filter.values)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: ChoiceChip(
-                          label: Text(
-                              '${f.label.tl} (${list.where(f.matches).length})'),
-                          selected: filter == f,
-                          onSelected: (_) => setState(() => filter = f),
-                        ),
-                      ),
+                    _buildFilterRow(list),
+                    Expanded(
+                      child: shown.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Text(
+                                  filter.empty.tl,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: context.colorScheme.outline),
+                                ),
+                              ),
+                            )
+                          : ListView(
+                              children: [
+                                for (var task in shown) _TaskTile(task),
+                              ],
+                            ),
+                    ),
                   ],
-                ),
-              ),
-              Expanded(
-                child: shown.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            filter.empty.tl,
-                            textAlign: TextAlign.center,
-                            style:
-                                TextStyle(color: context.colorScheme.outline),
-                          ),
+                )
+              : ListView(
+                  children: [
+                    _buildQueueHeader(context, queue),
+                    for (var job in jobs) _ComicJobTile(job, queue),
+                    const Divider(),
+                    _buildFilterRow(list),
+                    if (shown.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          filter.empty.tl,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: context.colorScheme.outline),
                         ),
                       )
-                    : ListView(
-                        children: [
-                          for (var task in shown) _TaskTile(task),
-                        ],
-                      ),
-              ),
-            ],
-          ),
+                    else
+                      for (var task in shown) _TaskTile(task),
+                  ],
+                ),
         );
       },
+    );
+  }
+
+  Widget _buildFilterRow(List<TranslationTask> list) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Row(
+        children: [
+          for (var f in _Filter.values)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: ChoiceChip(
+                label: Text('${f.label.tl} (${list.where(f.matches).length})'),
+                selected: filter == f,
+                onSelected: (_) => setState(() => filter = f),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQueueHeader(
+      BuildContext context, ComicTranslationQueue queue) {
+    String? note;
+    if (queue.restoredPaused) {
+      note = '已暂停, 点继续接着翻'.tl;
+    } else if (queue.pauseReason != null) {
+      note = '${'API key无效或为空, 请到翻译设置里检查'.tl}: ${queue.pauseReason}';
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '整本翻译'.tl,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (note != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      note,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: queue.pauseReason != null
+                            ? context.colorScheme.error
+                            : context.colorScheme.outline,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (queue.hasUnfinished)
+            TextButton.icon(
+              icon: Icon(queue.isPaused ? Icons.play_arrow : Icons.pause),
+              label: Text(queue.isPaused ? '全部继续'.tl : '全部暂停'.tl),
+              onPressed: () {
+                if (queue.isPaused) {
+                  if (!queue.resumeAll()) _tellNotReady();
+                } else {
+                  queue.pauseAll();
+                }
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+void _tellNotReady() {
+  var problem = PageTranslationService.instance.problem;
+  if (problem == null) return;
+  showToast(message: translationProblemMessage(problem));
+  if (problem != TranslationProblem.unsupported) {
+    App.globalTo(() => const TranslationSettingsPage());
+  }
+}
+
+class _ComicJobTile extends StatelessWidget {
+  const _ComicJobTile(this.job, this.queue);
+
+  final ComicTranslationJob job;
+  final ComicTranslationQueue queue;
+
+  @override
+  Widget build(BuildContext context) {
+    var statusText = switch (job.status) {
+      ComicTranslationStatus.waiting => '等待中'.tl,
+      ComicTranslationStatus.running => '正在翻译'.tl,
+      ComicTranslationStatus.paused => '已暂停'.tl,
+      ComicTranslationStatus.done => '已完成'.tl,
+      ComicTranslationStatus.failed => '失败'.tl,
+    };
+    var parts = <String>[statusText];
+    if (job.totalChapters > 0) {
+      var shownEp = job.status == ComicTranslationStatus.running &&
+              job.currentChapterIndex > 0
+          ? job.currentChapterIndex
+          : job.completedChapters;
+      parts.add('第 @x/@y 章'
+          .tlParams({'x': '$shownEp', 'y': '${job.totalChapters}'}));
+    }
+    var current = job.currentTask;
+    if (current != null) {
+      parts.add('${current.batch.finished}/${current.batch.total} ${'页'.tl}');
+    }
+    if (job.failedPages > 0) {
+      parts.add('${'失败'.tl}: ${job.failedPages}');
+    }
+    double? progress;
+    if (current != null && current.batch.total > 0) {
+      progress = current.batch.finished / current.batch.total;
+    } else if (job.totalChapters > 0) {
+      progress = job.completedChapters / job.totalChapters;
+    }
+    return ListTile(
+      onTap: () => context.to(() => TranslationNamesPage(
+            comicKey: job.comicKey,
+            title: job.title,
+          )),
+      title: Text(
+        job.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (progress != null) ...[
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: progress.clamp(0.0, 1.0)),
+          ],
+          const SizedBox(height: 4),
+          Text(
+            parts.join(' · '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (job.error != null && job.error!.isNotEmpty)
+            Text(
+              job.error!.tl,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: context.colorScheme.error),
+            ),
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (job.status == ComicTranslationStatus.failed)
+            Tooltip(
+              message: '重试'.tl,
+              child: IconButton(
+                icon: const Icon(Icons.refresh),
+                onPressed: () {
+                  if (!queue.retry(job)) _tellNotReady();
+                },
+              ),
+            ),
+          Tooltip(
+            message: job.isUnfinished ? '取消'.tl : '移除'.tl,
+            child: IconButton(
+              icon: Icon(job.isUnfinished ? Icons.close : Icons.delete_outline),
+              onPressed: () => queue.cancel(job),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -154,6 +342,10 @@ class _TaskTile extends StatelessWidget {
       state = '已完成'.tl;
     }
     return ListTile(
+      onTap: () => context.to(() => TranslationNamesPage(
+            comicKey: task.comicKey,
+            title: task.title,
+          )),
       title: Text(
         task.chapter == null ? task.title : '${task.title} · ${task.chapter}',
         maxLines: 2,

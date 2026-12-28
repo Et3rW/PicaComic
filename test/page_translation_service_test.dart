@@ -14,6 +14,7 @@ import 'package:pica_comic/foundation/page_translation/page_renderer.dart';
 import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/foundation/page_translation/translation_settings.dart';
 import 'package:pica_comic/foundation/page_translation/translation_store.dart';
+import 'package:pica_comic/foundation/page_translation/translation_tasks.dart';
 import 'package:pica_comic/foundation/page_translation/translator.dart';
 
 import 'support/fake_http.dart';
@@ -93,6 +94,7 @@ void main() {
         ocrRuns++;
         return recognized;
       },
+      wait: (_) async {},
     );
   });
 
@@ -115,7 +117,9 @@ void main() {
     final sent = jsonDecode(
         (http.requests.last.data as Map)['messages'][1]['content'] as String);
     expect(sent, {
-      'lines': ['WHAT ARE YOU DOING HERE?', 'LATER THAT DAY'],
+      'pages': [
+        ['WHAT ARE YOU DOING HERE?', 'LATER THAT DAY'],
+      ],
     });
     expect(requests() - before, 1);
 
@@ -723,6 +727,361 @@ void main() {
       final img = await decode(withFailure);
       expect([img.width, img.height], [800, 1100]);
       img.dispose();
+    });
+  });
+
+  group('PageRef, background batching, hurry, draw=false, and restart', () {
+    Stream<DownloadProgress> source() async* {
+      yield DownloadProgress(page.length, page.length, 'u', '', page, 'png');
+    }
+
+    test('PageRef.tryParse parses from the right and rejects non-comic keys',
+        () {
+      final simple = PageRef.tryParse('picacg@12345@2@7')!;
+      expect([simple.comic, simple.ep, simple.page], ['picacg@12345', 2, 7]);
+
+      final withAt = PageRef.tryParse('custom@user@host@id@3@0')!;
+      expect([withAt.comic, withAt.ep, withAt.page],
+          ['custom@user@host@id', 3, 0]);
+
+      expect(PageRef.tryParse('comic/1/0'), isNull);
+      expect(PageRef.tryParse('comic@1@0'), isNull);
+      expect(PageRef.tryParse('@id@1@0'), isNull);
+      expect(PageRef.tryParse('src@@1@0'), isNull);
+      expect(PageRef.tryParse('src@id@x@0'), isNull);
+    });
+
+    test('10 background pages batch into 3 requests (3+6+1) with names & previous',
+        () async {
+      final sentPayloads = <Map<String, dynamic>>[];
+      http.on('llm.example/v1/chat/completions', (req) {
+        final msg = (req.data as Map)['messages'][1]['content'] as String;
+        final payload = Map<String, dynamic>.from(jsonDecode(msg) as Map);
+        sentPayloads.add(payload);
+        final pages = payload['pages'] as List;
+        return FakeResponse(jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'pages': [
+                    for (final p in pages)
+                      [for (final l in p as List) '译:$l'],
+                  ],
+                  'names': {'Taro': '太郎'},
+                }),
+              },
+            },
+          ],
+        }));
+      });
+
+      var pageSeq = 0;
+      final batchedService = PageTranslationService(
+        settings: settings,
+        models: models,
+        store: service.store,
+        readText: (_, __) async {
+          final n = pageSeq++;
+          return [block([119, 130, 385, 212], 'Hello Taro page $n')];
+        },
+        wait: (_) async {},
+      );
+
+      final futures = [
+        for (var i = 0; i < 10; i++)
+          batchedService.translateInBackground(
+            source(),
+            'picacg@batch1@1@$i',
+            draw: false,
+          ),
+      ];
+      final errors = await Future.wait(futures);
+      expect(errors.every((e) => e == null), isTrue);
+
+      // 10 pages -> 3 requests (3 + 6 + 1).
+      expect(sentPayloads, hasLength(3));
+      expect((sentPayloads[0]['pages'] as List), hasLength(3));
+      expect((sentPayloads[1]['pages'] as List), hasLength(6));
+      expect((sentPayloads[2]['pages'] as List), hasLength(1));
+
+      // Batch 2 received the name learned from batch 1 and previous page 2.
+      final p2 = batchedService.store
+          .get(batchedService.keyFor('picacg@batch1@1@2'))!
+          .blocks
+          .single;
+      final p8 = batchedService.store
+          .get(batchedService.keyFor('picacg@batch1@1@8'))!
+          .blocks
+          .single;
+      expect(sentPayloads[1]['names'], {'Taro': '太郎'});
+      expect(sentPayloads[1]['previous'], [
+        [p2.original, p2.translation],
+      ]);
+      // Batch 3 received previous page 8.
+      expect(sentPayloads[2]['previous'], [
+        [p8.original, p8.translation],
+      ]);
+    });
+
+    test('foreground hitting a background page hurries it and pays only once',
+        () async {
+      final bg1InOcr = Completer<void>();
+      final bg0OcrDone = Completer<void>();
+      final ocrGate = Completer<void>();
+      var calls = 0;
+      http.on('llm.example/v1/chat/completions', (req) {
+        calls++;
+        final msg = (req.data as Map)['messages'][1]['content'] as String;
+        final pages = (jsonDecode(msg) as Map)['pages'] as List;
+        return FakeResponse(jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'pages': [
+                    for (final p in pages)
+                      [for (final _ in p as List) '译文'],
+                  ],
+                }),
+              },
+            },
+          ],
+        }));
+      });
+
+      var nextIsBg1 = true;
+      final s = PageTranslationService(
+        settings: settings,
+        models: models,
+        store: service.store,
+        readText: (_, __) async {
+          if (nextIsBg1) {
+            nextIsBg1 = false;
+            bg1InOcr.complete();
+            await ocrGate.future;
+            return [block([119, 130, 385, 212], 'Line 1')];
+          }
+          bg0OcrDone.complete();
+          return [block([119, 130, 385, 212], 'Line 0')];
+        },
+        wait: (_) async {},
+      );
+
+      // Start bg1 first and wait until it holds OCR open.
+      final bg1 = s.translateInBackground(source(), 'picacg@hit@1@1');
+      await bg1InOcr.future;
+      // Start bg0: finishes OCR and sits in pending batch waiting for bg1.
+      final bg0 = s.translateInBackground(source(), 'picacg@hit@1@0');
+      await bg0OcrDone.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 0);
+
+      // Foreground opens page 0: hurries bg0 and shares the same request.
+      final fg0 = await s.translate(page, 'picacg@hit@1@0');
+      expect(fg0, isNot(page));
+      expect(calls, 1);
+
+      ocrGate.complete();
+      expect(await bg0, isNull);
+      expect(await bg1, isNull);
+      // Total 2 requests (hurried p0, then p1), never paying twice for p0.
+      expect(calls, 2);
+    });
+
+    test('preferred background pages take reading/OCR slots ahead of others',
+        () async {
+      final holdSlots = Completer<void>();
+      final twoEntered = Completer<void>();
+      var entered = 0;
+      final order = <String>[];
+      answerWith(['译文']);
+
+      final s = PageTranslationService(
+        settings: settings,
+        models: models,
+        store: service.store,
+        readText: (_, __) async {
+          entered++;
+          if (entered == 2) twoEntered.complete();
+          if (entered <= 2) await holdSlots.future;
+          return [block([119, 130, 385, 212], 'Line')];
+        },
+        wait: (_) async {},
+      );
+
+      Stream<DownloadProgress> taggedSource(String tag) async* {
+        order.add(tag);
+        yield DownloadProgress(page.length, page.length, 'u', '', page, 'png');
+      }
+
+      // Fill both background reading slots.
+      final a = s.translateInBackground(taggedSource('a'), 'picacg@pref@1@0',
+          draw: false);
+      final b = s.translateInBackground(taggedSource('b'), 'picacg@pref@1@1',
+          draw: false);
+      await twoEntered.future;
+
+      // Queue a normal page, then a preferred page while slots are full.
+      final normal = s.translateInBackground(
+        taggedSource('normal'),
+        'picacg@pref@1@2',
+        draw: false,
+        preferred: () => false,
+      );
+      final preferred = s.translateInBackground(
+        taggedSource('preferred'),
+        'picacg@pref@1@3',
+        draw: false,
+        preferred: () => true,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      holdSlots.complete();
+      await Future.wait([a, b, normal, preferred]);
+      // Preferred entered loading/OCR before the queued normal page.
+      expect(order.indexOf('preferred'), lessThan(order.indexOf('normal')));
+    });
+
+    test('a page the reader gets to is read ahead of the waiting ones',
+        () async {
+      final hold = Completer<void>();
+      final twoEntered = Completer<void>();
+      var entered = 0;
+      final order = <int>[];
+      answerWith(['译文']);
+      final s = PageTranslationService(
+        settings: settings,
+        models: models,
+        store: service.store,
+        readText: (_, __) async {
+          entered++;
+          if (entered == 2) twoEntered.complete();
+          if (entered <= 2) await hold.future;
+          return [block([119, 130, 385, 212], 'Line')];
+        },
+        wait: (_) async {},
+      );
+      Stream<DownloadProgress> tagged(int i) async* {
+        order.add(i);
+        yield DownloadProgress(page.length, page.length, 'u', '', page, 'png');
+      }
+
+      final ahead = [
+        for (var i = 0; i < 6; i++)
+          s.translateInBackground(tagged(i), 'picacg@seen@1@$i'),
+      ];
+      await twoEntered.future;
+      final shown = s.translate(page, 'picacg@seen@1@5');
+      // Lets the foreground find the page waiting for its turn.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      hold.complete();
+      await shown;
+      await Future.wait(ahead);
+      expect(order.sublist(2), [5, 2, 3, 4]);
+    });
+
+    test('draw=false stores text without drawing and skips loading when stored',
+        () async {
+      var loads = 0;
+      Stream<DownloadProgress> countingSource() async* {
+        loads++;
+        yield DownloadProgress(page.length, page.length, 'u', '', page, 'png');
+      }
+
+      answerWith(['甲', '乙']);
+      const key = 'picacg@nodraw@1@0';
+      expect(
+        await service.translateInBackground(countingSource(), key, draw: false),
+        isNull,
+      );
+      expect(loads, 1);
+      expect(service.store.get(service.keyFor(key)), isNotNull);
+      expect(await CacheManager().findCache(service.renderKeyFor(key)), isNull);
+
+      // Calling again with draw=false does not even load the image.
+      expect(
+        await service.translateInBackground(countingSource(), key, draw: false),
+        isNull,
+      );
+      expect(loads, 1);
+    });
+
+    test('restarting a chapter cancels old unsent pages without hurting the new task',
+        () async {
+      final ocrGate = Completer<void>();
+      var calls = 0;
+      http.on('llm.example/v1/chat/completions', (req) {
+        calls++;
+        final msg = (req.data as Map)['messages'][1]['content'] as String;
+        final pages = (jsonDecode(msg) as Map)['pages'] as List;
+        return FakeResponse(jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'pages': [
+                    for (final p in pages)
+                      [for (final _ in p as List) '新译文'],
+                  ],
+                }),
+              },
+            },
+          ],
+        }));
+      });
+
+      var firstRun = true;
+      final s = PageTranslationService(
+        settings: settings,
+        models: models,
+        store: service.store,
+        readText: (_, __) async {
+          if (firstRun) await ocrGate.future;
+          return [block([119, 130, 385, 212], 'Hello')];
+        },
+        wait: (_) async {},
+      );
+
+      final tasks = TranslationTasks();
+      const comic = 'picacg@restart';
+      const prefix = '$comic@1@';
+
+      final t1 = tasks.start(
+        comicKey: comic,
+        ep: 1,
+        title: 'Comic',
+        pages: const [0, 1, 2],
+        parallel: 24,
+        onStop: () => s.stopTask(prefix),
+        translatePage: (p) =>
+            s.translateInBackground(source(), '$comic@1@$p', draw: false),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls, 0);
+
+      // Restart: cancels t1 and starts t2 cleanly.
+      firstRun = false;
+      final t2 = tasks.start(
+        comicKey: comic,
+        ep: 1,
+        title: 'Comic',
+        pages: const [0, 1, 2],
+        parallel: 24,
+        restart: true,
+        onStop: () => s.stopTask(prefix),
+        translatePage: (p) =>
+            s.translateInBackground(source(), '$comic@1@$p', draw: false),
+      );
+      ocrGate.complete();
+      while (t1.isRunning || t2.isRunning) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(t2.isSucceeded, isTrue);
+      expect(t2.batch.succeeded, 3);
+      expect(t2.batch.failed, 0);
+      // Only t2 sent its batch; t1 did not pay or poison t2.
+      expect(calls, 1);
     });
   });
 }

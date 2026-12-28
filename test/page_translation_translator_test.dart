@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pica_comic/foundation/page_translation/translation_settings.dart';
 import 'package:pica_comic/foundation/page_translation/translator.dart';
 
 import 'support/fake_http.dart';
@@ -47,7 +49,9 @@ void main() {
       expect(messages[0]['role'], 'system');
       expect(messages[0]['content'], contains('译成简体中文'));
       expect(messages[0]['content'], isNot(contains(r'$target')));
-      expect(jsonDecode(messages[1]['content'] as String), {'lines': lines});
+      expect(jsonDecode(messages[1]['content'] as String), {
+        'pages': [lines],
+      });
     });
 
     test('DeepSeek is told not to reason; others get no such field',
@@ -197,7 +201,12 @@ void main() {
       expect(body()['max_tokens'], greaterThanOrEqualTo(4096));
       expect(body()['system'], contains('简体中文'));
       expect(body()['messages'], [
-        {'role': 'user', 'content': jsonEncode({'lines': lines})},
+        {
+          'role': 'user',
+          'content': jsonEncode({
+            'pages': [lines],
+          }),
+        },
       ]);
     });
 
@@ -267,8 +276,9 @@ void main() {
       expect(request.uri.query, isEmpty);
       expect(body()['system_instruction']['parts'][0]['text'],
           contains('简体中文'));
-      expect(jsonDecode(body()['contents'][0]['parts'][0]['text'] as String),
-          {'lines': lines});
+      expect(jsonDecode(body()['contents'][0]['parts'][0]['text'] as String), {
+        'pages': [lines],
+      });
     });
 
     test('blocked prompts and blocked answers are refusals', () async {
@@ -426,5 +436,297 @@ void main() {
     for (final preset in translatorPresets) {
       expect(preset.name, isNotEmpty);
     }
+  });
+
+  group('multi-page format, legacy prompt, truncation, and Retry-After', () {
+    test('translatePages sends names/previous only when non-empty and parses names',
+        () async {
+      http.text('batch.example/v1/chat/completions', jsonEncode({
+        'choices': [
+          {
+            'finish_reason': 'stop',
+            'message': {
+              'content': jsonEncode({
+                'pages': [
+                  ['你好', '再见'],
+                  ['走吧'],
+                ],
+                'names': {'Taro': '太郎'},
+              }),
+            },
+          },
+        ],
+      }));
+
+      final t = Translator(
+          provider(TranslatorKind.openai, url: 'https://batch.example/v1'));
+      final ans1 = await t.translatePages(
+        [
+          ['Hello', 'Bye'],
+          ['Go'],
+        ],
+        zh,
+        names: const {'Hanako': '花子'},
+        previous: const [('Prev', '上文')],
+      );
+      expect(ans1.pages, [
+        ['你好', '再见'],
+        ['走吧'],
+      ]);
+      expect(ans1.names, {'Taro': '太郎'});
+      final sent1 = jsonDecode(
+          (body()['messages'] as List)[1]['content'] as String) as Map;
+      expect(sent1, {
+        'names': {'Hanako': '花子'},
+        'previous': [
+          ['Prev', '上文'],
+        ],
+        'pages': [
+          ['Hello', 'Bye'],
+          ['Go'],
+        ],
+      });
+
+      // Empty names/previous are omitted.
+      await t.translatePages(
+        [
+          ['Hello', 'Bye'],
+          ['Go'],
+        ],
+        zh,
+      );
+      final sent2 = jsonDecode(
+          (body()['messages'] as List)[1]['content'] as String) as Map;
+      expect(sent2.keys, ['pages']);
+    });
+
+    test('legacy custom prompt flattens into lines and returns all-null on mismatch',
+        () async {
+      http.text('legacy.example/v1/chat/completions', jsonEncode({
+        'choices': [
+          {
+            'message': {
+              'content': jsonEncode({
+                'translations': ['一', '二', '三'],
+              }),
+            },
+          },
+        ],
+      }));
+      final t = Translator(
+        provider(TranslatorKind.openai, url: 'https://legacy.example/v1'),
+        systemPrompt: 'Translate {"lines":[...]} into {"translations":[...]}',
+      );
+      final ok = await t.translatePages(
+        [
+          ['a', 'b'],
+          ['c'],
+        ],
+        zh,
+        names: const {'Ignored': '忽略'},
+        previous: const [('x', 'y')],
+      );
+      expect(ok.pages, [
+        ['一', '二'],
+        ['三'],
+      ]);
+      expect(ok.names, isEmpty);
+      final sent = jsonDecode(
+          (body()['messages'] as List)[1]['content'] as String) as Map;
+      expect(sent, {'lines': ['a', 'b', 'c']});
+
+      // Total count mismatch on multi-page -> all null for caller to split.
+      final bad = await t.translatePages(
+        [
+          ['a', 'b'],
+          ['c', 'd'],
+        ],
+        zh,
+      );
+      expect(bad.pages, [null, null]);
+    });
+
+    test('saved legacy built-in prompt is treated as uncustomized', () {
+      final dir = Directory.systemTemp.createTempSync('pica_legacy_prompt');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/settings.json');
+      file.writeAsStringSync(jsonEncode({
+        'prompt': legacyBuiltInTranslationPrompt,
+      }));
+      final settings = TranslationSettings(file);
+      expect(settings.customPrompt, isEmpty);
+      expect(settings.prompt, builtInTranslationPrompt);
+      expect(settings.promptSupportsPages, isTrue);
+
+      settings.setPrompt(legacyBuiltInTranslationPrompt);
+      expect(settings.customPrompt, isEmpty);
+    });
+
+    test('parsePagesAnswer is lenient and marks only mismatched pages null', () {
+      // Single page shorthand forms.
+      expect(
+        Translator.parsePagesAnswer('{"translations":["甲","乙"]}', [2]).pages,
+        [
+          ['甲', '乙'],
+        ],
+      );
+      expect(
+        Translator.parsePagesAnswer('{"pages":["甲", 2]}', [2]).pages,
+        [
+          ['甲', '2'],
+        ],
+      );
+      expect(
+        Translator.parsePagesAnswer('["甲","乙"]', [2]).pages,
+        [
+          ['甲', '乙'],
+        ],
+      );
+      // Fenced JSON with surrounding prose + malformed names ignored.
+      final ans = Translator.parsePagesAnswer(
+        'Here you go [note]:\n```json\n{"pages":[["甲","乙"],["丙"]],"names":["not","a","map"]}\n```',
+        [2, 2],
+      );
+      expect(ans.pages, [
+        ['甲', '乙'],
+        null,
+      ]);
+      expect(ans.names, isEmpty);
+    });
+
+    test('truncated answers throw badAnswer for OpenAI, Claude, and Gemini',
+        () async {
+      http.text('trunc.example/v1/chat/completions', jsonEncode({
+        'choices': [
+          {
+            'finish_reason': 'length',
+            'message': {'content': '{"pages":[["甲"]]}'},
+          },
+        ],
+      }));
+      await expectLater(
+        Translator(provider(TranslatorKind.openai,
+                url: 'https://trunc.example/v1'))
+            .translatePages([['a']], zh),
+        throwsA(isA<TranslationException>()
+            .having((e) => e.failure, 'failure', TranslationFailure.badAnswer)),
+      );
+
+      http.text('trunc-claude.example/v1/messages', jsonEncode({
+        'stop_reason': 'max_tokens',
+        'content': [
+          {'type': 'text', 'text': '{"pages":[["甲"]]}'},
+        ],
+      }));
+      await expectLater(
+        Translator(provider(TranslatorKind.anthropic,
+                url: 'https://trunc-claude.example'))
+            .translatePages([['a']], zh),
+        throwsA(isA<TranslationException>()
+            .having((e) => e.failure, 'failure', TranslationFailure.badAnswer)),
+      );
+
+      http.text('trunc-gem.example/v1beta/models/m1:generateContent', jsonEncode({
+        'candidates': [
+          {
+            'finishReason': 'MAX_TOKENS',
+            'content': {
+              'parts': [
+                {'text': '{"pages":[["甲"]]}'},
+              ],
+            },
+          },
+        ],
+      }));
+      await expectLater(
+        Translator(provider(TranslatorKind.gemini,
+                url: 'https://trunc-gem.example'))
+            .translatePages([['a']], zh),
+        throwsA(isA<TranslationException>()
+            .having((e) => e.failure, 'failure', TranslationFailure.badAnswer)),
+      );
+    });
+
+    test('Retry-After parsing and HTTP retryability', () async {
+      final now = DateTime.utc(2026, 6, 1, 12, 0, 0);
+      expect(Translator.parseRetryAfter('15', now: now),
+          const Duration(seconds: 15));
+      expect(Translator.parseRetryAfter('0', now: now), Duration.zero);
+      expect(Translator.parseRetryAfter('-5', now: now), isNull);
+      expect(Translator.parseRetryAfter('not-a-date', now: now), isNull);
+      expect(
+        Translator.parseRetryAfter('Mon, 01 Jun 2026 12:00:30 GMT', now: now),
+        const Duration(seconds: 30),
+      );
+      expect(
+        Translator.parseRetryAfter('Mon, 01 Jun 2026 11:59:00 GMT', now: now),
+        isNull,
+      );
+
+      http.on(
+        'rl.example/v1/chat/completions',
+        (_) => FakeResponse('slow down',
+            status: 429, headers: {'Retry-After': '42'}),
+      );
+      await expectLater(
+        Translator(
+                provider(TranslatorKind.openai, url: 'https://rl.example/v1'))
+            .translatePages([['a']], zh),
+        throwsA(isA<TranslationException>()
+            .having((e) => e.status, 'status', 429)
+            .having((e) => e.retryAfter, 'retryAfter',
+                const Duration(seconds: 42))
+            .having((e) => e.isRetryable, 'isRetryable', isFalse)),
+      );
+
+      expect(
+          TranslationException(TranslationFailure.other, 'net').isRetryable,
+          isTrue);
+      expect(
+          TranslationException(TranslationFailure.other, '408', status: 408)
+              .isRetryable,
+          isTrue);
+      expect(
+          TranslationException(TranslationFailure.other, '502', status: 502)
+              .isRetryable,
+          isTrue);
+      expect(
+          TranslationException(TranslationFailure.other, '400', status: 400)
+              .isRetryable,
+          isFalse);
+      expect(
+          TranslationException(TranslationFailure.notFound, '404', status: 404)
+              .isRetryable,
+          isFalse);
+    });
+
+    test('Google translatePages translates page by page and ignores names',
+        () async {
+      http.on('translate.googleapis.com/translate_a/single', (request) {
+        final q = request.uri.queryParameters['q'];
+        return FakeResponse(jsonEncode([
+          [
+            ['G:$q', q, null, null, 10],
+          ],
+          null,
+          'en',
+        ]));
+      });
+      final ans = await Translator(provider(TranslatorKind.google))
+          .translatePages(
+        [
+          ['a', 'b'],
+          ['c'],
+        ],
+        zh,
+        names: const {'a': 'ignored'},
+        previous: const [('x', 'y')],
+      );
+      expect(ans.pages, [
+        ['G:a', 'G:b'],
+        ['G:c'],
+      ]);
+      expect(ans.names, isEmpty);
+    });
   });
 }

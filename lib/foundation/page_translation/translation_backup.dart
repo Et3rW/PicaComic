@@ -32,7 +32,7 @@ class TranslationBackup {
           .writeAsStringSync(jsonEncode(settings.toJson(keys: keys)));
       written.add(settingsPath);
     }
-    if (pages && store.count > 0) {
+    if (pages && (store.count > 0 || store.nameCount > 0)) {
       directory.createSync(recursive: true);
       var pagesPath = '${directory.path}/$pagesFile';
       var old = File(pagesPath);

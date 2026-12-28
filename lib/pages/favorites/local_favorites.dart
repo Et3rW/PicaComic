@@ -5,7 +5,9 @@ import 'package:pica_comic/foundation/log.dart';
 import 'package:pica_comic/network/download.dart';
 import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/pages/pre_search_page.dart';
+import 'package:pica_comic/foundation/page_translation/page_translation_service.dart';
 import 'package:pica_comic/pages/reader/comic_reading_page.dart';
+import 'package:pica_comic/pages/reader/reading_data_source.dart';
 import 'package:pica_comic/tools/translations.dart';
 import 'package:flutter/material.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
@@ -528,6 +530,15 @@ class LocalFavoriteTile extends ComicTile {
             showToast(message: "已添加下载任务".tl);
           },
         ),
+        if (PageTranslationService.isSupported && !isVideoFavorite(comic))
+          DesktopMenuEntry(
+            text: "后台翻译".tl,
+            onClick: () {
+              Future.delayed(const Duration(milliseconds: 200), () {
+                confirmAndEnqueueFavorites(App.globalContext!, [comic]);
+              });
+            },
+          ),
         DesktopMenuEntry(
           text: "更新漫画信息".tl,
           onClick: () {
@@ -625,6 +636,17 @@ class LocalFavoriteTile extends ComicTile {
                           showToast(message: "已添加下载任务".tl);
                         },
                       ),
+                      if (PageTranslationService.isSupported &&
+                          !isVideoFavorite(comic))
+                        ListTile(
+                          leading: const Icon(Icons.translate),
+                          title: Text("后台翻译".tl),
+                          onTap: () {
+                            App.globalBack();
+                            confirmAndEnqueueFavorites(
+                                App.globalContext ?? context, [comic]);
+                          },
+                        ),
                       ListTile(
                         leading: const Icon(Icons.update),
                         title: Text("更新漫画信息".tl),

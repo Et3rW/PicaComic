@@ -30,6 +30,7 @@ import 'comic_source/built_in/picacg.dart';
 import 'foundation/app.dart';
 import 'network/nhentai_network/nhentai_main_network.dart';
 import 'network/nhentai_network/login_flow.dart';
+import 'pages/reader/reading_data_source.dart';
 
 Future<void> init() async {
   try {
@@ -84,6 +85,7 @@ Future<void> init() async {
       HistoryManager().init(),
       AppTranslation.init(),
     ]);
+    initComicTranslationQueue();
     Future<void>.delayed(Duration.zero, () {
       LocalFavoritesManager().backfillMarkedComicsInfo(save: false);
     });
