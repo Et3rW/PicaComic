@@ -28,10 +28,14 @@ class NetworkError extends StatelessWidget {
           const SizedBox(
             height: 4,
           ),
-          Text(
-            cfe == null ? message : "需要进行Cloudflare验证".tl,
-            textAlign: TextAlign.center,
-            maxLines: 3,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              cfe == null ? message : "需要进行Cloudflare验证".tl,
+              textAlign: TextAlign.center,
+              maxLines: 10,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           if (retry != null)
             const SizedBox(
